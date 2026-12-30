@@ -1,0 +1,309 @@
+import type {
+  FolderWallpaperItem,
+  GlobalWallpaperSettings,
+  GlobalWallpaperSource,
+  MediaBlobRecord,
+  WallpaperCatalogTab,
+} from '../types/models';
+import { FOLLOW_GLOBAL_SCENE_ID, getSceneById, type StudySceneDescriptor } from './scenes';
+
+export { FOLLOW_GLOBAL_SCENE_ID };
+
+export interface BuiltinThemeWallpaper {
+  id: string;
+  name: string;
+  tag: string;
+  tone: 'dark' | 'light';
+  backgroundCss: string;
+  auraCss: string;
+  previewCss: string;
+}
+
+export const DEFAULT_WALLPAPER_SETTINGS: GlobalWallpaperSettings = {
+  source: 'none',
+  selectedId: '',
+  backdropDim: 0.28,
+  glassBlurPx: 18,
+  glassOpacity: 0.56,
+  reduceBlur: false,
+  favorites: [],
+};
+
+export const BUILTIN_THEME_WALLPAPERS: BuiltinThemeWallpaper[] = [
+  {
+    id: 'wp-deep-glint',
+    name: '深海微光',
+    tag: '流光',
+    tone: 'dark',
+    backgroundCss:
+      'radial-gradient(ellipse at 18% 22%, rgba(56,189,248,0.42), transparent 52%), radial-gradient(ellipse at 82% 76%, rgba(99,102,241,0.38), transparent 54%), linear-gradient(150deg, #040c1f 0%, #0b2454 48%, #103b7a 100%)',
+    auraCss:
+      'radial-gradient(circle at 30% 65%, rgba(56,189,248,0.28), transparent 46%), radial-gradient(circle at 75% 24%, rgba(165,180,252,0.26), transparent 42%)',
+    previewCss:
+      'radial-gradient(circle at 24% 24%, rgba(96,165,250,0.68), transparent 55%), linear-gradient(145deg, #06132f 0%, #103470 56%, #1e40af 100%)',
+  },
+  {
+    id: 'wp-sunlit-blinds',
+    name: '晴日百叶',
+    tag: '晨光',
+    tone: 'light',
+    backgroundCss:
+      'repeating-linear-gradient(168deg, rgba(255,255,255,0.22) 0px, rgba(255,255,255,0.22) 26px, rgba(148,163,184,0.1) 26px, rgba(148,163,184,0.1) 46px), radial-gradient(ellipse at 78% 18%, rgba(254,240,138,0.52), transparent 50%), linear-gradient(145deg, #e7e5e4 0%, #f5f5f4 45%, #dbeafe 100%)',
+    auraCss:
+      'radial-gradient(circle at 70% 25%, rgba(253,230,138,0.36), transparent 48%), radial-gradient(circle at 22% 72%, rgba(186,230,253,0.34), transparent 52%)',
+    previewCss:
+      'repeating-linear-gradient(166deg, rgba(255,255,255,0.45) 0 12px, rgba(148,163,184,0.18) 12px 22px), linear-gradient(140deg, #ede9e3 0%, #f7f4ee 48%, #d8e6f5 100%)',
+  },
+  {
+    id: 'wp-mist-mica',
+    name: '柔雾云母',
+    tag: '云母',
+    tone: 'dark',
+    backgroundCss:
+      'radial-gradient(ellipse at 26% 18%, rgba(148,163,184,0.36), transparent 54%), radial-gradient(ellipse at 76% 80%, rgba(129,140,248,0.34), transparent 50%), linear-gradient(155deg, #111827 0%, #1e293b 48%, #312e81 100%)',
+    auraCss:
+      'radial-gradient(circle at 60% 35%, rgba(196,181,253,0.22), transparent 44%), radial-gradient(circle at 24% 78%, rgba(147,197,253,0.22), transparent 46%)',
+    previewCss:
+      'radial-gradient(circle at 70% 72%, rgba(165,180,252,0.42), transparent 52%), linear-gradient(145deg, #172033 0%, #24324c 52%, #3b3f73 100%)',
+  },
+  {
+    id: 'wp-obsidian-facet',
+    name: '黑曜棱面',
+    tag: '极简',
+    tone: 'dark',
+    backgroundCss:
+      'linear-gradient(128deg, rgba(255,255,255,0.06) 0 36%, transparent 36.2%), linear-gradient(308deg, rgba(59,130,246,0.16) 0 28%, transparent 28.2%), linear-gradient(160deg, #05080f 0%, #0f172a 52%, #182236 100%)',
+    auraCss:
+      'radial-gradient(circle at 18% 82%, rgba(56,189,248,0.16), transparent 45%), radial-gradient(circle at 84% 18%, rgba(148,163,184,0.18), transparent 42%)',
+    previewCss:
+      'linear-gradient(132deg, rgba(255,255,255,0.14) 0 40%, transparent 40.5%), linear-gradient(160deg, #070b14 0%, #162033 55%, #24334d 100%)',
+  },
+  {
+    id: 'wp-twilight-glow',
+    name: '暮色余晖',
+    tag: '晚霞',
+    tone: 'dark',
+    backgroundCss:
+      'radial-gradient(ellipse at 22% 84%, rgba(251,146,60,0.46), transparent 50%), radial-gradient(ellipse at 76% 24%, rgba(192,132,252,0.34), transparent 52%), linear-gradient(155deg, #131c36 0%, #3b325c 52%, #7c4f53 100%)',
+    auraCss:
+      'radial-gradient(circle at 38% 72%, rgba(253,186,116,0.28), transparent 46%), radial-gradient(circle at 78% 28%, rgba(244,114,182,0.2), transparent 44%)',
+    previewCss:
+      'radial-gradient(circle at 26% 78%, rgba(251,146,60,0.6), transparent 50%), linear-gradient(150deg, #182342 0%, #443966 55%, #8a5a56 100%)',
+  },
+  {
+    id: 'wp-starlit-study',
+    name: '星夜静境',
+    tag: '夜空',
+    tone: 'dark',
+    backgroundCss:
+      'radial-gradient(ellipse at 50% 14%, rgba(96,165,250,0.34), transparent 50%), radial-gradient(ellipse at 84% 78%, rgba(251,191,36,0.22), transparent 44%), linear-gradient(168deg, #070d20 0%, #12214a 52%, #1d2d5f 100%)',
+    auraCss:
+      'radial-gradient(circle at 20% 24%, rgba(224,242,254,0.22), transparent 42%), radial-gradient(circle at 74% 72%, rgba(253,224,71,0.18), transparent 44%)',
+    previewCss:
+      'radial-gradient(circle at 52% 20%, rgba(125,211,252,0.5), transparent 50%), radial-gradient(circle at 80% 82%, rgba(251,191,36,0.38), transparent 45%), linear-gradient(160deg, #080e24 0%, #152654 60%, #243873 100%)',
+  },
+];
+
+const VALID_SOURCES = new Set<GlobalWallpaperSource>([
+  'none',
+  'builtin',
+  'local',
+  'folder',
+  'system-live',
+]);
+
+const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v)$/i;
+
+function clamp(value: unknown, min: number, max: number, fallback: number): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+
+export function normalizeWallpaperSettings(
+  raw?: Partial<GlobalWallpaperSettings> | null,
+): GlobalWallpaperSettings {
+  const source: GlobalWallpaperSource =
+    raw?.source && VALID_SOURCES.has(raw.source) ? raw.source : DEFAULT_WALLPAPER_SETTINGS.source;
+  const selectedId = typeof raw?.selectedId === 'string' ? raw.selectedId : '';
+  const favSet = new Set<string>();
+  if (Array.isArray(raw?.favorites)) {
+    for (const item of raw.favorites) {
+      if (typeof item === 'string' && item.trim()) favSet.add(item.trim());
+    }
+  }
+  return {
+    source,
+    selectedId,
+    backdropDim: clamp(raw?.backdropDim, 0, 0.75, DEFAULT_WALLPAPER_SETTINGS.backdropDim),
+    glassBlurPx: Math.round(clamp(raw?.glassBlurPx, 0, 28, DEFAULT_WALLPAPER_SETTINGS.glassBlurPx)),
+    glassOpacity: clamp(raw?.glassOpacity, 0.28, 0.88, DEFAULT_WALLPAPER_SETTINGS.glassOpacity),
+    reduceBlur: Boolean(raw?.reduceBlur),
+    favorites: Array.from(favSet),
+  };
+}
+
+export function inferWallpaperMediaKind(
+  fileName: string,
+  mimeType?: string,
+): 'wallpaper-video' | 'wallpaper-image' {
+  const mime = (mimeType ?? '').toLowerCase();
+  if (mime.startsWith('video/')) return 'wallpaper-video';
+  if (VIDEO_EXT_RE.test(fileName.trim())) return 'wallpaper-video';
+  return 'wallpaper-image';
+}
+
+export function makeFavoriteKey(source: 'builtin' | 'local' | 'folder', id: string): string {
+  return `${source}:${id}`;
+}
+
+export function toggleFavoriteKey(list: string[], key: string): string[] {
+  if (!key) return list;
+  return list.includes(key) ? list.filter((item) => item !== key) : [...list, key];
+}
+
+export function getBuiltinWallpaperById(id: string): BuiltinThemeWallpaper {
+  return BUILTIN_THEME_WALLPAPERS.find((item) => item.id === id) ?? BUILTIN_THEME_WALLPAPERS[0];
+}
+
+export function describeGlobalWallpaper(
+  wp: GlobalWallpaperSettings,
+  mediaBlobs: MediaBlobRecord[],
+  folderWallpapers: FolderWallpaperItem[],
+): string {
+  switch (wp.source) {
+    case 'none':
+      return '纯色画布（未开启壁纸）';
+    case 'builtin':
+      return `内置 · ${getBuiltinWallpaperById(wp.selectedId).name}`;
+    case 'local': {
+      const hit = mediaBlobs.find((m) => m.id === wp.selectedId);
+      return hit ? `本地 · ${hit.name}` : '本地素材已失效';
+    }
+    case 'folder': {
+      const hit = folderWallpapers.find((item) => item.id === wp.selectedId);
+      return hit ? `文件夹 · ${hit.title}` : '文件夹壁纸待扫描';
+    }
+    case 'system-live':
+      return '系统动态壁纸透传';
+  }
+}
+
+export type ActiveBackdropState =
+  | { kind: 'none' }
+  | { kind: 'system-live'; dim: number; previewFallback: boolean }
+  | { kind: 'builtin-theme'; wallpaper: BuiltinThemeWallpaper; dim: number }
+  | { kind: 'study-scene'; scene: StudySceneDescriptor; dim: number }
+  | { kind: 'video'; url: string; dim: number; title: string; origin: 'local' | 'folder' }
+  | { kind: 'image'; url: string; dim: number; title: string; origin: 'local' | 'folder' };
+
+export interface ResolveActiveBackdropInput {
+  isStudySurface: boolean;
+  focusSceneId: string;
+  focusOverlayDim: number;
+  globalWallpaper: GlobalWallpaperSettings;
+  mediaBlobs: MediaBlobRecord[];
+  mediaUrlMap: Map<string, string>;
+  folderWallpapers: FolderWallpaperItem[];
+  nativePassthroughSupported: boolean;
+}
+
+export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): ActiveBackdropState {
+  const {
+    isStudySurface,
+    focusSceneId,
+    focusOverlayDim,
+    globalWallpaper,
+    mediaBlobs,
+    mediaUrlMap,
+    folderWallpapers,
+    nativePassthroughSupported,
+  } = input;
+
+  if (isStudySurface && focusSceneId !== FOLLOW_GLOBAL_SCENE_ID) {
+    if (focusSceneId.startsWith('custom:')) {
+      const blob = mediaBlobs.find((m) => m.id === focusSceneId);
+      const url = blob ? mediaUrlMap.get(blob.id) : undefined;
+      if (blob && url) {
+        return {
+          kind: blob.kind === 'wallpaper-video' ? 'video' : 'image',
+          url,
+          dim: focusOverlayDim,
+          title: blob.name,
+          origin: 'local',
+        };
+      }
+    }
+    return {
+      kind: 'study-scene',
+      scene: getSceneById(focusSceneId),
+      dim: focusOverlayDim,
+    };
+  }
+
+  const fallbackForStudy = (): ActiveBackdropState =>
+    isStudySurface
+      ? { kind: 'study-scene', scene: getSceneById('study-snow'), dim: focusOverlayDim }
+      : { kind: 'none' };
+
+  switch (globalWallpaper.source) {
+    case 'system-live':
+      return {
+        kind: 'system-live',
+        dim: globalWallpaper.backdropDim,
+        previewFallback: !nativePassthroughSupported,
+      };
+    case 'builtin':
+      return {
+        kind: 'builtin-theme',
+        wallpaper: getBuiltinWallpaperById(globalWallpaper.selectedId),
+        dim: globalWallpaper.backdropDim,
+      };
+    case 'local': {
+      const blob = mediaBlobs.find((m) => m.id === globalWallpaper.selectedId);
+      const url = blob ? mediaUrlMap.get(blob.id) : undefined;
+      if (blob && url) {
+        return {
+          kind: blob.kind === 'wallpaper-video' ? 'video' : 'image',
+          url,
+          dim: globalWallpaper.backdropDim,
+          title: blob.name,
+          origin: 'local',
+        };
+      }
+      return fallbackForStudy();
+    }
+    case 'folder': {
+      const entry = folderWallpapers.find((item) => item.id === globalWallpaper.selectedId);
+      if (entry && entry.mediaUrl) {
+        return {
+          kind: entry.mediaKind,
+          url: entry.mediaUrl,
+          dim: globalWallpaper.backdropDim,
+          title: entry.title,
+          origin: 'folder',
+        };
+      }
+      return fallbackForStudy();
+    }
+    case 'none':
+    default:
+      return fallbackForStudy();
+  }
+}
+
+export function filterWallpaperItems<
+  T extends { title: string; favKey: string; category: 'builtin' | 'local' | 'folder' },
+>(items: T[], tab: WallpaperCatalogTab, query: string, favorites: string[]): T[] {
+  const q = query.trim().toLowerCase();
+  const favSet = new Set(favorites);
+  return items.filter((item) => {
+    if (tab === 'favorites' && !favSet.has(item.favKey)) return false;
+    if (tab === 'builtin' && item.category !== 'builtin') return false;
+    if (tab === 'local' && item.category !== 'local') return false;
+    if (tab === 'folder' && item.category !== 'folder') return false;
+    if (tab === 'system') return false;
+    if (q && !item.title.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}

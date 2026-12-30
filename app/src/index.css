@@ -21,6 +21,7 @@
   color-scheme: light dark;
   --bg-app: #f4f6fa;
   --bg-sidebar: #ffffff;
+  --bg-header: rgba(244, 246, 250, 0.9);
   --bg-card: #ffffff;
   --bg-elevated: #eef2f7;
   --bg-hover: #e8eef7;
@@ -48,6 +49,7 @@
   color-scheme: dark;
   --bg-app: #0b1120;
   --bg-sidebar: #101727;
+  --bg-header: rgba(11, 17, 32, 0.88);
   --bg-card: #151e31;
   --bg-elevated: #1c2740;
   --bg-hover: #24314d;
@@ -118,32 +120,33 @@ img, video {
   max-inline-size: 100%;
 }
 
-/* 原生模态框滚动穿透阻断与顶层外观 */
-dialog.wb-dialog {
-  margin: auto;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  max-width: calc(100vw - 1.5rem);
-  max-height: calc(100dvh - 1.5rem - var(--safe-top) - var(--safe-bottom));
-  overflow: visible;
-}
+/* 原生模态框滚动穿透阻断与顶层外观（置于 components 层以免覆盖 Tailwind max-w-* 工具类） */
+@layer components {
+  dialog.wb-dialog {
+    margin: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    max-height: calc(100dvh - 1.5rem - var(--safe-top) - var(--safe-bottom));
+    overflow: visible;
+  }
 
-dialog.wb-dialog[open] {
-  display: flex;
-  flex-direction: column;
-}
+  dialog.wb-dialog[open] {
+    display: flex;
+    flex-direction: column;
+  }
 
-dialog.wb-dialog:modal {
-  overscroll-behavior: contain;
-}
+  dialog.wb-dialog:modal {
+    overscroll-behavior: contain;
+  }
 
-dialog.wb-dialog::backdrop {
-  background: rgba(9, 13, 24, 0.56);
-  backdrop-filter: blur(4px);
-  overflow: hidden;
-  overscroll-behavior: contain;
+  dialog.wb-dialog::backdrop {
+    background: rgba(9, 13, 24, 0.56);
+    backdrop-filter: blur(4px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
 }
 
 /* Bento 卡片容器查询 */
@@ -225,6 +228,10 @@ dialog.wb-dialog::backdrop {
   .dark .wb-card {
     box-shadow: 0 4px 16px -4px rgba(0, 0, 0, 0.35);
   }
+  .wb-hero-card {
+    background: linear-gradient(135deg, #0f1d4a 0%, #162863 52%, #1e3378 100%);
+    box-shadow: 0 10px 28px -10px rgba(15, 29, 74, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
   .wb-btn {
     display: inline-flex;
     align-items: center;
@@ -286,4 +293,174 @@ dialog.wb-dialog::backdrop {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* =========================================================================
+ * 自适应浅/深色液态玻璃（Liquid Glass）视觉体系
+ * 仅在 html.wb-glass 开启时生效；关闭壁纸后 100% 恢复原有零开销纯色画布。
+ * 严格不在卡片内嵌子块上叠加第二层 backdrop-filter，保证平板滚屏帧率。
+ * ========================================================================= */
+html.wb-glass,
+html.wb-glass body,
+html.wb-glass #root {
+  background: transparent;
+}
+
+/* 浅色液态玻璃：冰晶霜白半透明底色 + 高对比深墨文字 */
+html.wb-glass:not(.dark) {
+  --bg-app: transparent;
+  --bg-sidebar: rgba(255, 255, 255, var(--glass-sidebar-alpha, 0.6));
+  --bg-header: rgba(255, 255, 255, var(--glass-header-alpha, 0.58));
+  --bg-card: rgba(255, 255, 255, var(--glass-card-alpha, 0.56));
+  --bg-dialog: rgba(255, 255, 255, var(--glass-dialog-alpha, 0.78));
+  --bg-elevated: rgba(241, 245, 249, var(--glass-elevated-alpha, 0.42));
+  --bg-hover: rgba(226, 232, 240, 0.58);
+  --border-subtle: rgba(255, 255, 255, 0.52);
+  --border-strong: rgba(255, 255, 255, 0.78);
+  --text-primary: #0f172a;
+  --text-secondary: #1e293b;
+  --text-muted: #475569;
+  --heatmap-0: rgba(148, 163, 184, 0.24);
+}
+
+/* 深色液态玻璃：黑曜深蓝半透明底色 + 高对比冷白文字 */
+html.wb-glass.dark {
+  --bg-app: transparent;
+  --bg-sidebar: rgba(11, 17, 32, var(--glass-sidebar-alpha, 0.54));
+  --bg-header: rgba(11, 17, 32, var(--glass-header-alpha, 0.5));
+  --bg-card: rgba(15, 23, 42, var(--glass-card-alpha, 0.48));
+  --bg-dialog: rgba(12, 19, 36, var(--glass-dialog-alpha, 0.76));
+  --bg-elevated: rgba(255, 255, 255, 0.08);
+  --bg-hover: rgba(255, 255, 255, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.16);
+  --border-strong: rgba(255, 255, 255, 0.28);
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --heatmap-0: rgba(255, 255, 255, 0.1);
+}
+
+html.wb-glass .wb-card,
+html.wb-glass .wb-glass-chrome,
+html.wb-glass .wb-dialog-surface {
+  -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 1.65));
+  backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 1.65));
+}
+
+html.wb-glass .wb-dialog-surface {
+  background: var(--bg-dialog);
+}
+
+html.wb-glass:not(.dark) .wb-card,
+html.wb-glass:not(.dark) .wb-dialog-surface {
+  background: var(--bg-card);
+  border-color: var(--border-subtle);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.05),
+    0 10px 30px -10px rgba(15, 23, 42, 0.18),
+    0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+html.wb-glass:not(.dark) .wb-dialog-surface {
+  background: var(--bg-dialog);
+}
+
+html.wb-glass.dark .wb-card,
+html.wb-glass.dark .wb-dialog-surface {
+  background: var(--bg-card);
+  border-color: var(--border-subtle);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.32),
+    0 14px 36px -12px rgba(0, 0, 0, 0.52),
+    0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+html.wb-glass.dark .wb-dialog-surface {
+  background: var(--bg-dialog);
+}
+
+html.wb-glass:not(.dark) .wb-glass-chrome {
+  border-color: rgba(255, 255, 255, 0.56);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+html.wb-glass.dark .wb-glass-chrome {
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+html.wb-glass .wb-hero-card {
+  background: linear-gradient(
+    135deg,
+    rgba(15, 29, 74, 0.72) 0%,
+    rgba(22, 40, 99, 0.62) 52%,
+    rgba(30, 51, 120, 0.56) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 1.65));
+  backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 1.65));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 14px 36px -12px rgba(10, 18, 48, 0.6);
+}
+
+/* 内置轻量壁纸柔和动态流光（仅使用 transform GPU 合成层） */
+@keyframes wbAuroraDrift {
+  0% {
+    transform: translate3d(-2%, -1%, 0) scale(1.06);
+  }
+  50% {
+    transform: translate3d(2%, 2%, 0) scale(1.12);
+  }
+  100% {
+    transform: translate3d(-2%, -1%, 0) scale(1.06);
+  }
+}
+
+.wb-aurora-drift {
+  animation: wbAuroraDrift 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-aurora-drift {
+    animation: none;
+    will-change: auto;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html.wb-glass,
+  html.wb-glass:not(.dark),
+  html.wb-glass.dark {
+    --glass-blur: 0px !important;
+    --glass-saturate: 1 !important;
+    --glass-card-alpha: 0.92 !important;
+    --glass-sidebar-alpha: 0.95 !important;
+    --glass-header-alpha: 0.94 !important;
+    --glass-dialog-alpha: 0.97 !important;
+  }
+  html.wb-glass .wb-card,
+  html.wb-glass .wb-glass-chrome,
+  html.wb-glass .wb-dialog-surface,
+  html.wb-glass .wb-hero-card {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  html.wb-glass .wb-card,
+  html.wb-glass .wb-glass-chrome,
+  html.wb-glass .wb-dialog-surface,
+  html.wb-glass .wb-hero-card {
+    background: Canvas !important;
+    color: CanvasText !important;
+    border-color: ButtonBorder !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }

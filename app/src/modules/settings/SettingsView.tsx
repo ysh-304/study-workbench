@@ -8,6 +8,7 @@ import {
   Puzzle,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import {
   toggleModuleEnabled,
 } from '../../core/moduleRegistry';
 import { ACCENT_PRESETS } from '../../core/themes';
+import { describeGlobalWallpaper, getBuiltinWallpaperById } from '../../core/wallpapers';
 import { DEFAULT_LOCK_MOTTO } from '../../db/defaults';
 import { useFocusState } from '../../context/FocusContext';
 import { useWorkbench } from '../../context/WorkbenchContext';
@@ -29,13 +31,18 @@ import { PinLockModal } from '../../components/common/PinLockModal';
 import type { AppUpdaterController } from '../../hooks/useAppUpdater';
 import { AllowedAppsModal } from '../focus/AllowedAppsModal';
 import { LockMottoModal } from '../focus/LockMottoModal';
+import { WallpaperStudioModal } from './WallpaperStudioModal';
 
 export function SettingsView({ updater }: { updater: AppUpdaterController }) {
   const {
     settings,
+    effectiveTheme,
     mediaBlobs,
+    mediaUrlMap,
+    folderWallpapers,
     storageStats,
     updateSettings,
+    selectGlobalWallpaper,
     deleteMediaBlob,
     getRawSnapshot,
     restoreFromBackup,
@@ -47,8 +54,28 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
   const [pinOpen, setPinOpen] = useState(false);
   const [mottoOpen, setMottoOpen] = useState(false);
   const [appsOpen, setAppsOpen] = useState(false);
+  const [wallpaperOpen, setWallpaperOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
+
+  const wp = settings.wallpaper;
+  const wpActive = wp.source !== 'none';
+  const wpLabel = describeGlobalWallpaper(wp, mediaBlobs, folderWallpapers);
+  const wpThumbCss =
+    wp.source === 'builtin'
+      ? getBuiltinWallpaperById(wp.selectedId).previewCss
+      : wp.source === 'system-live'
+        ? 'radial-gradient(circle at 28% 24%, rgba(56,189,248,0.68), transparent 55%), linear-gradient(145deg, #07122a 0%, #162a61 58%, #3b2a6e 100%)'
+        : undefined;
+  const wpThumbUrl =
+    wp.source === 'local'
+      ? (() => {
+          const item = mediaBlobs.find((m) => m.id === wp.selectedId);
+          return item && item.kind === 'wallpaper-image' ? mediaUrlMap.get(item.id) : undefined;
+        })()
+      : wp.source === 'folder'
+        ? folderWallpapers.find((f) => f.id === wp.selectedId)?.thumbUrl ?? undefined
+        : undefined;
 
   const handleImport = async (file?: File) => {
     if (!file) return;
@@ -196,6 +223,52 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
               <span>{preset.label}</span>
             </button>
           ))}
+        </div>
+
+        {/* 全局动态壁纸与液态玻璃入口卡 */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-elevated/70 p-3.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <div
+              aria-hidden="true"
+              className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border-subtle bg-card"
+              style={wpThumbCss ? { background: wpThumbCss } : undefined}
+            >
+              {wpThumbUrl ? (
+                <img src={wpThumbUrl} alt="" className="h-full w-full object-cover" />
+              ) : !wpThumbCss ? (
+                <Sparkles className={`h-4 w-4 ${wpActive ? 'text-accent' : 'text-txt-muted'}`} />
+              ) : null}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-txt">全局壁纸与液态玻璃</span>
+                <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                  {wpActive ? (effectiveTheme === 'dark' ? '深色玻璃' : '浅色玻璃') : '纯色'}
+                </span>
+              </div>
+              <div className="mt-0.5 truncate text-[11px] text-txt-muted">{wpLabel}</div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {wpActive && (
+              <button
+                type="button"
+                disabled={wp.source === 'system-live' && isForceLockActive}
+                onClick={() => void selectGlobalWallpaper('none', '', { isForceLockActive })}
+                className="wb-btn wb-btn-ghost h-8 px-2.5 text-xs"
+              >
+                恢复纯色
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setWallpaperOpen(true)}
+              className="wb-btn wb-btn-primary h-8 px-3 text-xs"
+            >
+              打开壁纸库
+            </button>
+          </div>
         </div>
       </section>
 
@@ -462,6 +535,7 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
         onClose={() => setAppsOpen(false)}
         onSave={(apps) => updateSettings({ focusAllowedApps: apps })}
       />
+      <WallpaperStudioModal open={wallpaperOpen} onClose={() => setWallpaperOpen(false)} />
     </div>
   );
 }

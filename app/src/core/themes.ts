@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
-import type { AccentPreset, ThemeMode } from '../types/models';
+import type { AccentPreset, GlobalWallpaperSettings, ThemeMode } from '../types/models';
 
 export interface AccentPalette {
   id: AccentPreset;
@@ -123,12 +123,47 @@ export function getAccentPalette(id?: AccentPreset): AccentPalette {
   return ACCENT_PRESETS.find((item) => item.id === id) ?? ACCENT_PRESETS[0];
 }
 
-export function applyThemeToDom(mode: ThemeMode, accent: AccentPreset): 'light' | 'dark' {
+export function applyThemeToDom(
+  mode: ThemeMode,
+  accent: AccentPreset,
+  wallpaper?: GlobalWallpaperSettings,
+  nativePassthrough?: boolean,
+): 'light' | 'dark' {
   const effective = resolveEffectiveTheme(mode);
   const root = document.documentElement;
   root.classList.toggle('dark', effective === 'dark');
   root.classList.toggle('light', effective === 'light');
   root.style.colorScheme = mode === 'system' ? 'light dark' : effective;
+
+  const glassActive = Boolean(wallpaper && wallpaper.source !== 'none');
+  const passthrough = Boolean(
+    glassActive && wallpaper?.source === 'system-live' && nativePassthrough,
+  );
+  root.classList.toggle('wb-glass', glassActive);
+  root.classList.toggle('wb-passthrough', passthrough);
+
+  if (glassActive && wallpaper) {
+    const effBlur = wallpaper.reduceBlur ? 0 : Math.round(wallpaper.glassBlurPx);
+    const cardAlpha = wallpaper.glassOpacity;
+    root.style.setProperty('--glass-blur', `${effBlur}px`);
+    root.style.setProperty('--glass-saturate', effBlur === 0 ? '1' : '1.65');
+    root.style.setProperty('--glass-card-alpha', cardAlpha.toFixed(2));
+    root.style.setProperty('--glass-sidebar-alpha', Math.min(0.92, cardAlpha + 0.04).toFixed(2));
+    root.style.setProperty('--glass-header-alpha', Math.min(0.9, cardAlpha + 0.02).toFixed(2));
+    root.style.setProperty('--glass-dialog-alpha', Math.min(0.92, cardAlpha + 0.2).toFixed(2));
+    root.style.setProperty(
+      '--glass-elevated-alpha',
+      Math.max(0.12, Math.min(0.58, cardAlpha * 0.62)).toFixed(2),
+    );
+  } else {
+    root.style.removeProperty('--glass-blur');
+    root.style.removeProperty('--glass-saturate');
+    root.style.removeProperty('--glass-card-alpha');
+    root.style.removeProperty('--glass-sidebar-alpha');
+    root.style.removeProperty('--glass-header-alpha');
+    root.style.removeProperty('--glass-dialog-alpha');
+    root.style.removeProperty('--glass-elevated-alpha');
+  }
 
   const palette = getAccentPalette(accent);
   const tokens = effective === 'dark' ? palette.dark : palette.light;
@@ -142,8 +177,15 @@ export function applyThemeToDom(mode: ThemeMode, accent: AccentPreset): 'light' 
   root.style.setProperty('--heatmap-4', tokens.heatmap[3]);
 
   if (Capacitor.isNativePlatform()) {
-    void StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-    void StatusBar.setBackgroundColor({ color: tokens.statusBar }).catch(() => {});
+    if (glassActive) {
+      const style = effective === 'dark' ? Style.Dark : Style.Light;
+      const bg = effective === 'dark' ? '#0b1120' : '#eef2f7';
+      void StatusBar.setStyle({ style }).catch(() => {});
+      void StatusBar.setBackgroundColor({ color: bg }).catch(() => {});
+    } else {
+      void StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+      void StatusBar.setBackgroundColor({ color: tokens.statusBar }).catch(() => {});
+    }
   }
   return effective;
 }

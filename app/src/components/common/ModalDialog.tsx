@@ -101,10 +101,10 @@ export function ModalDialog({
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
-      className={`wb-dialog w-full ${maxWidthClass}`}
+      className={`wb-dialog w-[calc(100vw-1.5rem)] ${maxWidthClass}`}
       {...closedByProps}
     >
-      <div className="flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-3xl border border-border-subtle bg-card text-txt shadow-2xl">
+      <div className="wb-dialog-surface flex max-h-[86dvh] w-full flex-col overflow-hidden rounded-3xl border border-border-subtle bg-card text-txt shadow-2xl">
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-5 py-3.5">
           <h1 id={titleId} className="text-base font-bold text-txt">
             {title}

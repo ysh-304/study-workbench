@@ -7,6 +7,7 @@ import type {
   StudyTask,
   Subject,
 } from '../types/models';
+import { DEFAULT_WALLPAPER_SETTINGS } from '../core/wallpapers';
 
 export const CURRENT_SCHEMA_VERSION = 2;
 
@@ -70,6 +71,7 @@ export function createDefaultSettings(now = Date.now()): AppSettings {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     theme: 'system',
     accentColor: 'sky',
+    wallpaper: { ...DEFAULT_WALLPAPER_SETTINGS, favorites: [] },
     enabledModules: ['focus', 'todos', 'notes', 'checkin'],
     dashboard: {
       showKpi: true,

@@ -25,6 +25,48 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 export type AccentPreset = 'sky' | 'indigo' | 'emerald' | 'amber';
 
+export type GlobalWallpaperSource = 'none' | 'builtin' | 'local' | 'folder' | 'system-live';
+
+export type WallpaperCatalogTab = 'all' | 'builtin' | 'local' | 'folder' | 'system' | 'favorites';
+
+export interface GlobalWallpaperSettings {
+  source: GlobalWallpaperSource;
+  selectedId: string;
+  backdropDim: number;
+  glassBlurPx: number;
+  glassOpacity: number;
+  reduceBlur: boolean;
+  favorites: string[];
+}
+
+export interface FolderWallpaperItem {
+  id: string;
+  folderId: string;
+  title: string;
+  mediaKind: 'image' | 'video';
+  originTag: 'steam-video' | 'folder-video' | 'folder-image';
+  mediaUrl: string;
+  thumbUrl: string | null;
+  sizeBytes: number;
+}
+
+export interface WallpaperFolderBinding {
+  folderId: string;
+  displayName: string;
+  itemCount: number;
+  skippedSceneCount: number;
+  lastScannedAt: number;
+}
+
+export interface SystemWallpaperStatus {
+  supported: boolean;
+  passthroughActive: boolean;
+  weInstalled: boolean;
+  isLiveWallpaper: boolean;
+  activePackage: string | null;
+  activeLabel: string | null;
+}
+
 export type FocusMode = 'pomodoro' | 'countdown' | 'stopwatch' | 'micro5';
 
 export type AmbientParticlePreset = 'none' | 'snow' | 'sakura' | 'rain' | 'sunmotes' | 'stars';
@@ -59,6 +101,7 @@ export interface AppSettings {
   schemaVersion: number;
   theme: ThemeMode;
   accentColor: AccentPreset;
+  wallpaper: GlobalWallpaperSettings;
   enabledModules: BuiltinToggleableModuleId[];
   dashboard: DashboardSettings;
   focusScreen: FocusScreenSettings;

@@ -77,6 +77,7 @@ export function AppShell({
   ];
   const currentMeta = getModuleById(activeModule);
   const isStudySurface = activeModule === 'focus' || isImmersive;
+  const isGlassSurface = settings.wallpaper.source !== 'none';
 
   return (
     <div className="relative flex h-dvh w-full overflow-hidden">
@@ -91,7 +92,7 @@ export function AppShell({
           } ${
             isStudySurface
               ? 'border-white/15 bg-slate-950/38 text-white backdrop-blur-xl'
-              : 'border-border-subtle bg-sidebar text-txt'
+              : 'wb-glass-chrome border-border-subtle bg-sidebar text-txt'
           }`}
           style={{
             paddingTop: 'var(--safe-top)',
@@ -201,7 +202,7 @@ export function AppShell({
             className={`flex shrink-0 items-center justify-between gap-2 px-4 md:px-5 lg:px-6 ${
               isStudySurface
                 ? 'border-b border-white/15 bg-slate-950/32 text-white backdrop-blur-xl'
-                : 'border-b border-border-subtle/70 bg-app/90 text-txt backdrop-blur-md'
+                : 'wb-glass-chrome border-b border-border-subtle/70 bg-[var(--bg-header)] text-txt backdrop-blur-md'
             }`}
             style={{
               paddingTop: 'var(--safe-top)',
@@ -313,7 +314,9 @@ export function AppShell({
             className={`fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t px-1 pt-1.5 backdrop-blur-xl md:hidden ${
               isStudySurface
                 ? 'border-white/15 bg-slate-950/65 text-white'
-                : 'border-border-subtle bg-sidebar/92 text-txt'
+                : isGlassSurface
+                  ? 'wb-glass-chrome border-border-subtle bg-sidebar text-txt'
+                  : 'border-border-subtle bg-sidebar/92 text-txt'
             }`}
             style={{
               paddingBottom: 'max(0.5rem, var(--safe-bottom))',

@@ -30,13 +30,7 @@ export function FocusHeroCard() {
   const dashOffset = circumference * (1 - progress);
 
   return (
-    <section
-      className="relative flex h-full min-h-[268px] flex-col justify-between overflow-hidden rounded-[20px] p-5 text-white shadow-lg"
-      style={{
-        background: 'linear-gradient(135deg, #0F1D4A 0%, #162863 52%, #1E3378 100%)',
-        boxShadow: '0 10px 28px -10px rgba(15, 29, 74, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.14)',
-      }}
-    >
+    <section className="wb-hero-card relative flex h-full min-h-[268px] flex-col justify-between overflow-hidden rounded-[20px] p-5 text-white shadow-lg">
       {/* 柔和内发光装饰层 */}
       <div
         aria-hidden="true"

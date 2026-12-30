@@ -13,3 +13,5 @@ app/android/local.properties
 keystore.properties
 .DS_Store
 Thumbs.db
+*-开发交接文档.md
+docs/验收报告.md

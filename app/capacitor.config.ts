@@ -6,7 +6,6 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   android: {
     allowMixedContent: true,
-    backgroundColor: '#f7f8fa',
   },
   plugins: {
     StatusBar: {

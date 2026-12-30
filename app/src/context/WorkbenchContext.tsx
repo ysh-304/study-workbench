@@ -8,7 +8,19 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { applyThemeToDom } from '../core/themes';
+import { App as CapApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { applyThemeToDom, resolveEffectiveTheme } from '../core/themes';
+import {
+  DEFAULT_WALLPAPER_SETTINGS,
+  inferWallpaperMediaKind,
+  normalizeWallpaperSettings,
+  toggleFavoriteKey,
+} from '../core/wallpapers';
+import {
+  DEFAULT_SYSTEM_WALLPAPER_STATUS,
+  wallpaperBridge,
+} from '../native/wallpaperBridge';
 import {
   dbDeleteMediaBlob,
   dbDeleteNote,
@@ -34,6 +46,9 @@ import type {
   BackupPayload,
   CheckinRecord,
   FocusSession,
+  FolderWallpaperItem,
+  GlobalWallpaperSettings,
+  GlobalWallpaperSource,
   MediaBlobKind,
   MediaBlobRecord,
   ModuleId,
@@ -41,6 +56,8 @@ import type {
   StorageStats,
   StudyTask,
   Subject,
+  SystemWallpaperStatus,
+  WallpaperFolderBinding,
 } from '../types/models';
 
 export interface ToastMessage {
@@ -60,6 +77,10 @@ interface WorkbenchContextValue {
   notes: NoteItem[];
   mediaBlobs: MediaBlobRecord[];
   mediaUrlMap: Map<string, string>;
+  folderBindings: WallpaperFolderBinding[];
+  folderWallpapers: FolderWallpaperItem[];
+  folderLoading: boolean;
+  systemWallpaperStatus: SystemWallpaperStatus;
   initialActiveFocus: ActiveFocusState | null;
   storageStats: StorageStats;
   effectiveTheme: 'light' | 'dark';
@@ -83,6 +104,18 @@ interface WorkbenchContextValue {
   dismissToast: (id: string) => void;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   updateFocusScreen: (patch: Partial<AppSettings['focusScreen']>) => Promise<void>;
+  updateWallpaper: (patch: Partial<GlobalWallpaperSettings>) => Promise<void>;
+  selectGlobalWallpaper: (
+    source: GlobalWallpaperSource,
+    selectedId: string,
+    options?: { isForceLockActive?: boolean },
+  ) => Promise<void>;
+  toggleWallpaperFavorite: (favKey: string) => Promise<void>;
+  pickWallpaperFolder: () => Promise<void>;
+  refreshWallpaperFolders: () => Promise<void>;
+  removeWallpaperFolder: (folderId: string) => Promise<void>;
+  openWallpaperEngine: () => Promise<void>;
+  openLiveWallpaperChooser: () => Promise<void>;
   saveSubject: (subject: Subject) => Promise<void>;
   deleteSubject: (subjectId: string) => Promise<void>;
   saveTask: (task: StudyTask) => Promise<void>;
@@ -114,6 +147,12 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const [checkins, setCheckins] = useState<CheckinRecord[]>([]);
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [mediaBlobs, setMediaBlobs] = useState<MediaBlobRecord[]>([]);
+  const [folderBindings, setFolderBindings] = useState<WallpaperFolderBinding[]>([]);
+  const [folderWallpapers, setFolderWallpapers] = useState<FolderWallpaperItem[]>([]);
+  const [folderLoading, setFolderLoading] = useState(false);
+  const [systemWallpaperStatus, setSystemWallpaperStatus] = useState<SystemWallpaperStatus>(
+    DEFAULT_SYSTEM_WALLPAPER_STATUS,
+  );
   const [initialActiveFocus, setInitialActiveFocus] = useState<ActiveFocusState | null>(null);
   const [effectiveTheme, setEffectiveTheme] = useState<'light' | 'dark'>('light');
   const [activeModule, setActiveModuleState] = useState<ModuleId>('dashboard');
@@ -129,6 +168,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   const urlRegistryRef = useRef<Map<string, string>>(new Map());
   const toastTimersRef = useRef<Map<string, number>>(new Map());
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
 
   const pushToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
     const id = makeId('toast');
@@ -176,16 +217,65 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   }, [pushToast]);
 
   useEffect(() => {
-    const next = applyThemeToDom(settings.theme, settings.accentColor);
+    const next = applyThemeToDom(
+      settings.theme,
+      settings.accentColor,
+      settings.wallpaper,
+      systemWallpaperStatus.passthroughActive,
+    );
     setEffectiveTheme(next);
     if (settings.theme !== 'system' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const handleChange = () => {
-      setEffectiveTheme(applyThemeToDom('system', settings.accentColor));
+      setEffectiveTheme(
+        applyThemeToDom(
+          'system',
+          settings.accentColor,
+          settings.wallpaper,
+          systemWallpaperStatus.passthroughActive,
+        ),
+      );
     };
     mq.addEventListener('change', handleChange);
     return () => mq.removeEventListener('change', handleChange);
-  }, [settings.theme, settings.accentColor]);
+  }, [
+    settings.theme,
+    settings.accentColor,
+    settings.wallpaper,
+    systemWallpaperStatus.passthroughActive,
+  ]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let alive = true;
+    const syncNativeWallpaper = async () => {
+      const [status, scanned] = await Promise.all([
+        wallpaperBridge.getSystemWallpaperStatus(),
+        wallpaperBridge.listFolderWallpapers(),
+      ]);
+      if (!alive) return;
+      setSystemWallpaperStatus(status);
+      setFolderBindings(scanned.bindings);
+      setFolderWallpapers(scanned.items);
+    };
+    void syncNativeWallpaper();
+
+    if (!Capacitor.isNativePlatform()) {
+      return () => {
+        alive = false;
+      };
+    }
+    const listenerPromise = CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (!isActive) return;
+      void wallpaperBridge.getSystemWallpaperStatus().then((status) => {
+        if (alive) setSystemWallpaperStatus(status);
+      });
+    });
+    return () => {
+      alive = false;
+      void listenerPromise.then((h) => h.remove());
+    };
+  }, [ready]);
 
   const mediaUrlMap = useMemo(() => {
     const registry = urlRegistryRef.current;
@@ -261,6 +351,176 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       return next;
     });
   }, []);
+
+  const updateWallpaper = useCallback(async (patch: Partial<GlobalWallpaperSettings>) => {
+    setSettings((prev) => {
+      const merged = normalizeWallpaperSettings({
+        ...(prev.wallpaper ?? DEFAULT_WALLPAPER_SETTINGS),
+        ...patch,
+      });
+      const next: AppSettings = {
+        ...prev,
+        wallpaper: merged,
+        updatedAt: Date.now(),
+      };
+      void dbSaveSettings(next);
+      return next;
+    });
+  }, []);
+
+  const selectGlobalWallpaper = useCallback(
+    async (
+      source: GlobalWallpaperSource,
+      selectedId: string,
+      options?: { isForceLockActive?: boolean },
+    ) => {
+      const prev = settingsRef.current;
+      const currentSource = prev.wallpaper?.source ?? 'none';
+      const touchesPassthrough = currentSource === 'system-live' || source === 'system-live';
+      if (touchesPassthrough && options?.isForceLockActive) {
+        pushToast('强制锁机专注期间禁止切换系统动态壁纸透传', 'error');
+        return;
+      }
+
+      const nextWallpaper = normalizeWallpaperSettings({
+        ...(prev.wallpaper ?? DEFAULT_WALLPAPER_SETTINGS),
+        source,
+        selectedId,
+      });
+      const next: AppSettings = {
+        ...prev,
+        wallpaper: nextWallpaper,
+        updatedAt: Date.now(),
+      };
+      settingsRef.current = next;
+      setSettings(next);
+      await dbSaveSettings(next);
+
+      if (Capacitor.isNativePlatform() && touchesPassthrough) {
+        const isDark = resolveEffectiveTheme(next.theme) === 'dark';
+        const targetEnabled = source === 'system-live';
+        try {
+          const res = await wallpaperBridge.setSystemWallpaperPassthrough(targetEnabled, isDark);
+          if (res.changed) {
+            pushToast(
+              targetEnabled ? '正在开启系统动态壁纸透传…' : '正在恢复纯色窗口…',
+              'info',
+            );
+          } else {
+            setSystemWallpaperStatus((s) => ({ ...s, passthroughActive: res.applied }));
+          }
+        } catch {
+          pushToast('切换系统动态壁纸透传失败', 'error');
+        }
+      } else if (source === 'system-live') {
+        pushToast('当前为 Web 预览环境，已启用液态玻璃模拟底；Android 真机将透传系统动态壁纸', 'info');
+      }
+    },
+    [pushToast],
+  );
+
+  const toggleWallpaperFavorite = useCallback(async (favKey: string) => {
+    setSettings((prev) => {
+      const current = prev.wallpaper ?? DEFAULT_WALLPAPER_SETTINGS;
+      const next: AppSettings = {
+        ...prev,
+        wallpaper: {
+          ...current,
+          favorites: toggleFavoriteKey(current.favorites, favKey),
+        },
+        updatedAt: Date.now(),
+      };
+      void dbSaveSettings(next);
+      return next;
+    });
+  }, []);
+
+  const pickWallpaperFolder = useCallback(async () => {
+    setFolderLoading(true);
+    try {
+      const res = await wallpaperBridge.pickWallpaperFolder();
+      if (res.cancelled) return;
+      setFolderBindings(res.bindings);
+      setFolderWallpapers(res.items);
+      const added = res.bindings.find((b) => b.folderId === res.addedFolderId);
+      if (added) {
+        const sceneHint =
+          added.skippedSceneCount > 0
+            ? `（已跳过 ${added.skippedSceneCount} 个 3D 场景包）`
+            : '';
+        pushToast(`已扫描「${added.displayName}」，共识别 ${added.itemCount} 项媒体${sceneHint}`, 'success');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '选择文件夹失败';
+      pushToast(msg, 'error');
+    } finally {
+      setFolderLoading(false);
+    }
+  }, [pushToast]);
+
+  const refreshWallpaperFolders = useCallback(async () => {
+    setFolderLoading(true);
+    try {
+      const res = await wallpaperBridge.refreshWallpaperFolders();
+      setFolderBindings(res.bindings);
+      setFolderWallpapers(res.items);
+      pushToast(`已刷新壁纸目录，共 ${res.items.length} 项媒体`, 'success');
+    } catch {
+      pushToast('刷新壁纸目录失败', 'error');
+    } finally {
+      setFolderLoading(false);
+    }
+  }, [pushToast]);
+
+  const removeWallpaperFolder = useCallback(
+    async (folderId: string) => {
+      setFolderLoading(true);
+      try {
+        const res = await wallpaperBridge.removeWallpaperFolder(folderId);
+        setFolderBindings(res.bindings);
+        setFolderWallpapers(res.items);
+        const cur = settingsRef.current.wallpaper;
+        if (
+          cur?.source === 'folder' &&
+          !res.items.some((item) => item.id === cur.selectedId)
+        ) {
+          const next: AppSettings = {
+            ...settingsRef.current,
+            wallpaper: { ...cur, source: 'none', selectedId: '' },
+            updatedAt: Date.now(),
+          };
+          settingsRef.current = next;
+          setSettings(next);
+          await dbSaveSettings(next);
+        }
+        pushToast('已移除壁纸目录绑定', 'info');
+      } catch {
+        pushToast('移除目录失败', 'error');
+      } finally {
+        setFolderLoading(false);
+      }
+    },
+    [pushToast],
+  );
+
+  const openWallpaperEngine = useCallback(async () => {
+    try {
+      const res = await wallpaperBridge.openWallpaperEngine();
+      if (res.opened === 'system-chooser') {
+        pushToast('未检测到 Wallpaper Engine，已打开系统动态壁纸选择器', 'info');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '无法打开 Wallpaper Engine', 'error');
+    }
+  }, [pushToast]);
+
+  const openLiveWallpaperChooser = useCallback(async () => {
+    try {
+      await wallpaperBridge.openLiveWallpaperChooser();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '无法打开系统动态壁纸选择器', 'error');
+    }
+  }, [pushToast]);
 
   const saveSubject = useCallback(async (subject: Subject) => {
     await dbSaveSubject(subject);
@@ -363,16 +623,24 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   const importMediaFile = useCallback(
     async (file: File, kind: MediaBlobKind): Promise<MediaBlobRecord | null> => {
-      const maxBytes = kind === 'wallpaper-video' ? 80 * 1024 * 1024 : 20 * 1024 * 1024;
+      const resolvedKind: MediaBlobKind =
+        kind === 'audio' ? 'audio' : inferWallpaperMediaKind(file.name, file.type);
+      const maxBytes = resolvedKind === 'wallpaper-video' ? 80 * 1024 * 1024 : 20 * 1024 * 1024;
       if (file.size > maxBytes) {
         pushToast(`文件过大，上限为 ${Math.round(maxBytes / 1024 / 1024)} MB`, 'error');
         return null;
       }
+      const fallbackMime =
+        resolvedKind === 'wallpaper-video'
+          ? 'video/mp4'
+          : resolvedKind === 'audio'
+            ? 'audio/mpeg'
+            : 'image/jpeg';
       const record: MediaBlobRecord = {
-        id: `custom:${kind}:${makeId('media')}`,
-        kind,
+        id: `custom:${resolvedKind}:${makeId('media')}`,
+        kind: resolvedKind,
         name: file.name.replace(/\.[^.]+$/, '') || '自定义素材',
-        mimeType: file.type || 'application/octet-stream',
+        mimeType: file.type || fallbackMime,
         sizeBytes: file.size,
         blob: file,
         createdAt: Date.now(),
@@ -389,13 +657,17 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     await dbDeleteMediaBlob(id);
     setMediaBlobs((prev) => prev.filter((item) => item.id !== id));
     setSettings((prev) => {
-      const patch: Partial<AppSettings['focusScreen']> = {};
-      if (prev.focusScreen.sceneId === id) patch.sceneId = 'study-snow';
-      if (prev.focusScreen.ambientSound === id) patch.ambientSound = 'none';
-      if (Object.keys(patch).length === 0) return prev;
+      const fsPatch: Partial<AppSettings['focusScreen']> = {};
+      if (prev.focusScreen.sceneId === id) fsPatch.sceneId = 'study-snow';
+      if (prev.focusScreen.ambientSound === id) fsPatch.ambientSound = 'none';
+      const wpReset = prev.wallpaper?.source === 'local' && prev.wallpaper.selectedId === id;
+      if (Object.keys(fsPatch).length === 0 && !wpReset) return prev;
       const next: AppSettings = {
         ...prev,
-        focusScreen: { ...prev.focusScreen, ...patch },
+        focusScreen: { ...prev.focusScreen, ...fsPatch },
+        wallpaper: wpReset
+          ? { ...prev.wallpaper, source: 'none', selectedId: '' }
+          : prev.wallpaper,
         updatedAt: Date.now(),
       };
       void dbSaveSettings(next);
@@ -424,8 +696,18 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setCheckins(loaded.checkins);
     setNotes(loaded.notes);
     setSelectedNoteId(loaded.notes[0]?.id ?? null);
+    if (
+      Capacitor.isNativePlatform() &&
+      systemWallpaperStatus.passthroughActive &&
+      loaded.settings.wallpaper.source !== 'system-live'
+    ) {
+      void wallpaperBridge.setSystemWallpaperPassthrough(
+        false,
+        resolveEffectiveTheme(loaded.settings.theme) === 'dark',
+      );
+    }
     pushToast('备份已校验并恢复完成', 'success');
-  }, [pushToast]);
+  }, [pushToast, systemWallpaperStatus.passthroughActive]);
 
   const clearAllData = useCallback(async () => {
     const loaded = await dbClearWorkbenchData();
@@ -436,8 +718,14 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setCheckins(loaded.checkins);
     setNotes(loaded.notes);
     setSelectedNoteId(loaded.notes[0]?.id ?? null);
+    if (Capacitor.isNativePlatform() && systemWallpaperStatus.passthroughActive) {
+      void wallpaperBridge.setSystemWallpaperPassthrough(
+        false,
+        resolveEffectiveTheme(loaded.settings.theme) === 'dark',
+      );
+    }
     pushToast('已清空全部学习数据并恢复默认设置', 'success');
-  }, [pushToast]);
+  }, [pushToast, systemWallpaperStatus.passthroughActive]);
 
   const startFocusForTask = useCallback((taskId: string) => {
     setPendingFocusTaskId(taskId);
@@ -476,6 +764,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     notes,
     mediaBlobs,
     mediaUrlMap,
+    folderBindings,
+    folderWallpapers,
+    folderLoading,
+    systemWallpaperStatus,
     initialActiveFocus,
     storageStats,
     effectiveTheme,
@@ -499,6 +791,14 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     dismissToast,
     updateSettings,
     updateFocusScreen,
+    updateWallpaper,
+    selectGlobalWallpaper,
+    toggleWallpaperFavorite,
+    pickWallpaperFolder,
+    refreshWallpaperFolders,
+    removeWallpaperFolder,
+    openWallpaperEngine,
+    openLiveWallpaperChooser,
     saveSubject,
     deleteSubject,
     saveTask,

@@ -16,6 +16,7 @@ import {
   createEmptyWorkbenchData,
   findLegacySeedKeysToDelete,
 } from './defaults';
+import { normalizeWallpaperSettings } from '../core/wallpapers';
 
 const DB_NAME = 'study_workbench_db';
 const DB_VERSION = 1;
@@ -182,6 +183,7 @@ export async function loadWorkbenchData(): Promise<LoadedWorkbenchData> {
   const mergedSettings: AppSettings = {
     ...createDefaultSettings(),
     ...settings,
+    wallpaper: normalizeWallpaperSettings(settings.wallpaper),
     dashboard: {
       ...createDefaultSettings().dashboard,
       ...(settings.dashboard ?? {}),

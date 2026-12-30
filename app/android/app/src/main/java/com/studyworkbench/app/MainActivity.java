@@ -1,16 +1,33 @@
 package com.studyworkbench.app;
 
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
+import android.view.ViewParent;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.WebView;
 
 import com.getcapacitor.BridgeActivity;
 import com.studyworkbench.app.focus.FocusGuardPlugin;
 import com.studyworkbench.app.focus.FocusGuardService;
+import com.studyworkbench.app.wallpaper.WallpaperBridgePlugin;
 
 public class MainActivity extends BridgeActivity {
+    public static final String PREFS_WALLPAPER = "study_workbench_wallpaper";
+    public static final String KEY_PASSTHROUGH = "passthrough_enabled";
+    public static final String KEY_LAST_DARK = "last_dark_mode";
+
     private static volatile boolean sAppInForeground = false;
     private static volatile long sLastForegroundedWallMs = 0L;
+
+    private boolean appliedPassthrough = false;
+    private boolean lastDarkHint = false;
 
     public static boolean isAppInForeground() {
         return sAppInForeground;
@@ -20,16 +37,93 @@ public class MainActivity extends BridgeActivity {
         return sLastForegroundedWallMs;
     }
 
+    public boolean isAppliedPassthrough() {
+        return appliedPassthrough;
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        SharedPreferences prefs = getSharedPreferences(PREFS_WALLPAPER, MODE_PRIVATE);
+        appliedPassthrough = prefs.getBoolean(KEY_PASSTHROUGH, false);
+        lastDarkHint = prefs.getBoolean(KEY_LAST_DARK, false);
+        if (appliedPassthrough) {
+            prepareTransparentWindow();
+        }
+
         registerPlugin(ApkUpdaterPlugin.class);
         registerPlugin(FocusGuardPlugin.class);
+        registerPlugin(WallpaperBridgePlugin.class);
         super.onCreate(savedInstanceState);
+
+        applyWallpaperWindowState(appliedPassthrough, lastDarkHint);
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        if (appliedPassthrough) {
+            applyWallpaperWindowState(true, lastDarkHint);
+        }
+    }
+
+    private void prepareTransparentWindow() {
+        Window window = getWindow();
+        if (window == null) return;
+        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        window.setFormat(PixelFormat.TRANSLUCENT);
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
+
+    public void applyWallpaperWindowState(boolean passthrough, boolean darkHint) {
+        lastDarkHint = darkHint;
+        Window window = getWindow();
+        if (window == null) return;
+
+        WebView webView = (bridge != null) ? bridge.getWebView() : null;
+        if (passthrough) {
+            prepareTransparentWindow();
+            View decor = window.getDecorView();
+            if (decor != null) {
+                decor.setBackgroundColor(Color.TRANSPARENT);
+            }
+            View content = findViewById(android.R.id.content);
+            if (content != null) {
+                content.setBackgroundColor(Color.TRANSPARENT);
+            }
+            if (webView != null) {
+                webView.setBackgroundColor(Color.TRANSPARENT);
+                webView.setBackground(null);
+                ViewParent parent = webView.getParent();
+                while (parent instanceof View) {
+                    View p = (View) parent;
+                    p.setBackgroundColor(Color.TRANSPARENT);
+                    if (p.getId() == android.R.id.content) {
+                        break;
+                    }
+                    parent = p.getParent();
+                }
+            }
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+            int solid = darkHint ? Color.parseColor("#0B1120") : Color.parseColor("#F4F6FA");
+            window.setBackgroundDrawable(new ColorDrawable(solid));
+            View decor = window.getDecorView();
+            if (decor != null) {
+                decor.setBackgroundColor(solid);
+            }
+            if (webView != null) {
+                webView.setBackgroundColor(solid);
+            }
+        }
     }
 
     @Override
     public void onResume() {
         super.onResume();
+        if (appliedPassthrough) {
+            applyWallpaperWindowState(true, lastDarkHint);
+        }
         long now = System.currentTimeMillis();
         boolean multiWin = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInMultiWindowMode();
         sAppInForeground = !multiWin;

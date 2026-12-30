@@ -1,5 +1,7 @@
 import type { AmbientParticlePreset, BuiltinAmbientSoundId } from '../types/models';
 
+export const FOLLOW_GLOBAL_SCENE_ID = 'follow-global';
+
 export interface StudySceneDescriptor {
   id: string;
   name: string;
@@ -103,6 +105,6 @@ export function resolveParticlePreset(
   override: 'auto' | AmbientParticlePreset,
 ): AmbientParticlePreset {
   if (override !== 'auto') return override;
-  if (sceneId.startsWith('custom:')) return 'none';
+  if (sceneId.startsWith('custom:') || sceneId === FOLLOW_GLOBAL_SCENE_ID) return 'none';
   return getSceneById(sceneId).particlePreset;
 }

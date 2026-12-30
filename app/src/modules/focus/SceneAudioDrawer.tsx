@@ -1,6 +1,11 @@
 import { useRef } from 'react';
-import { ImagePlus, Music2, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
-import { BUILTIN_AMBIENT_SOUNDS, BUILTIN_STUDY_SCENES } from '../../core/scenes';
+import { ImagePlus, Music2, Sparkles, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
+import {
+  BUILTIN_AMBIENT_SOUNDS,
+  BUILTIN_STUDY_SCENES,
+  FOLLOW_GLOBAL_SCENE_ID,
+} from '../../core/scenes';
+import { describeGlobalWallpaper, inferWallpaperMediaKind } from '../../core/wallpapers';
 import { useWorkbench } from '../../context/WorkbenchContext';
 import type { AmbientParticlePreset, FocusHudPosition } from '../../types/models';
 import { formatBytes } from '../../utils/dateStats';
@@ -28,7 +33,14 @@ const HUD_POS_OPTIONS: Array<{ id: FocusHudPosition; label: string }> = [
 ];
 
 export function SceneAudioDrawer({ open, onClose }: SceneAudioDrawerProps) {
-  const { settings, mediaBlobs, updateFocusScreen, importMediaFile, deleteMediaBlob } = useWorkbench();
+  const {
+    settings,
+    mediaBlobs,
+    folderWallpapers,
+    updateFocusScreen,
+    importMediaFile,
+    deleteMediaBlob,
+  } = useWorkbench();
   const fs = settings.focusScreen;
   const wallInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
@@ -37,11 +49,11 @@ export function SceneAudioDrawer({ open, onClose }: SceneAudioDrawerProps) {
     (m) => m.kind === 'wallpaper-image' || m.kind === 'wallpaper-video',
   );
   const customAudios = mediaBlobs.filter((m) => m.kind === 'audio');
+  const globalDesc = describeGlobalWallpaper(settings.wallpaper, mediaBlobs, folderWallpapers);
 
   const handleImportWallpaper = async (file?: File) => {
     if (!file) return;
-    const isVideo = file.type.startsWith('video/');
-    const record = await importMediaFile(file, isVideo ? 'wallpaper-video' : 'wallpaper-image');
+    const record = await importMediaFile(file, inferWallpaperMediaKind(file.name, file.type));
     if (record) {
       await updateFocusScreen({ sceneId: record.id });
     }
@@ -73,7 +85,7 @@ export function SceneAudioDrawer({ open, onClose }: SceneAudioDrawerProps) {
             <input
               ref={wallInputRef}
               type="file"
-              accept="image/*,video/mp4,video/webm"
+              accept="image/*,video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv,.m4v,.gif,.webp,.avif"
               className="hidden"
               onChange={(e) => {
                 void handleImportWallpaper(e.target.files?.[0]);
@@ -83,6 +95,21 @@ export function SceneAudioDrawer({ open, onClose }: SceneAudioDrawerProps) {
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            <button
+              type="button"
+              onClick={() => void updateFocusScreen({ sceneId: FOLLOW_GLOBAL_SCENE_ID })}
+              className={`relative flex h-18 flex-col justify-between overflow-hidden rounded-2xl border p-2.5 text-left transition ${
+                fs.sceneId === FOLLOW_GLOBAL_SCENE_ID
+                  ? 'border-accent bg-accent-soft/80 text-accent ring-2 ring-accent/40'
+                  : 'border-border-subtle bg-elevated text-txt'
+              }`}
+            >
+              <div className="flex items-center gap-1 text-xs font-bold">
+                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>跟随全局壁纸</span>
+              </div>
+              <div className="truncate text-[10px] opacity-80">{globalDesc}</div>
+            </button>
             {BUILTIN_STUDY_SCENES.map((scene) => {
               const active = fs.sceneId === scene.id;
               return (
