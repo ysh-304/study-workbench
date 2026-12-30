@@ -26,7 +26,6 @@ export const DEFAULT_WALLPAPER_SETTINGS: GlobalWallpaperSettings = {
   glassBlurPx: 18,
   glassOpacity: 0.56,
   reduceBlur: false,
-  favorites: [],
 };
 
 export const BUILTIN_THEME_WALLPAPERS: BuiltinThemeWallpaper[] = [
@@ -112,7 +111,13 @@ const VALID_SOURCES = new Set<GlobalWallpaperSource>([
   'system-live',
 ]);
 
-const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v)$/i;
+export const VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov|mkv|3gp|ogv|ts|avi)$/i;
+export const GIF_EXT_RE = /\.gif$/i;
+export const IMAGE_EXT_RE = /\.(gif|webp|png|apng|jpg|jpeg|jfif|bmp|avif|heic|heif)$/i;
+export const MPKG_EXT_RE = /\.(mpkg|pkg)$/i;
+
+export const WALLPAPER_FILE_ACCEPT =
+  'image/*,video/*,.mp4,.m4v,.webm,.mov,.mkv,.3gp,.ogv,.gif,.webp,.apng,.png,.jpg,.jpeg,.jfif,.bmp,.avif,.heic,.heif,.mpkg,.pkg';
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
   const num = typeof value === 'number' ? value : Number(value);
@@ -126,12 +131,6 @@ export function normalizeWallpaperSettings(
   const source: GlobalWallpaperSource =
     raw?.source && VALID_SOURCES.has(raw.source) ? raw.source : DEFAULT_WALLPAPER_SETTINGS.source;
   const selectedId = typeof raw?.selectedId === 'string' ? raw.selectedId : '';
-  const favSet = new Set<string>();
-  if (Array.isArray(raw?.favorites)) {
-    for (const item of raw.favorites) {
-      if (typeof item === 'string' && item.trim()) favSet.add(item.trim());
-    }
-  }
   return {
     source,
     selectedId,
@@ -139,8 +138,15 @@ export function normalizeWallpaperSettings(
     glassBlurPx: Math.round(clamp(raw?.glassBlurPx, 0, 28, DEFAULT_WALLPAPER_SETTINGS.glassBlurPx)),
     glassOpacity: clamp(raw?.glassOpacity, 0.28, 0.88, DEFAULT_WALLPAPER_SETTINGS.glassOpacity),
     reduceBlur: Boolean(raw?.reduceBlur),
-    favorites: Array.from(favSet),
   };
+}
+
+export function isMpkgFile(fileName: string): boolean {
+  return MPKG_EXT_RE.test(fileName.trim());
+}
+
+export function isGifMedia(fileName: string, mimeType?: string): boolean {
+  return (mimeType ?? '').toLowerCase() === 'image/gif' || GIF_EXT_RE.test(fileName.trim());
 }
 
 export function inferWallpaperMediaKind(
@@ -150,16 +156,29 @@ export function inferWallpaperMediaKind(
   const mime = (mimeType ?? '').toLowerCase();
   if (mime.startsWith('video/')) return 'wallpaper-video';
   if (VIDEO_EXT_RE.test(fileName.trim())) return 'wallpaper-video';
+  if (IMAGE_EXT_RE.test(fileName.trim())) return 'wallpaper-image';
   return 'wallpaper-image';
 }
 
-export function makeFavoriteKey(source: 'builtin' | 'local' | 'folder', id: string): string {
-  return `${source}:${id}`;
-}
-
-export function toggleFavoriteKey(list: string[], key: string): string[] {
-  if (!key) return list;
-  return list.includes(key) ? list.filter((item) => item !== key) : [...list, key];
+export function guessMimeType(fileName: string, fallbackKind: 'video' | 'image'): string {
+  const lower = fileName.trim().toLowerCase();
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.mkv')) return 'video/x-matroska';
+  if (lower.endsWith('.3gp')) return 'video/3gpp';
+  if (lower.endsWith('.ogv')) return 'video/ogg';
+  if (lower.endsWith('.avi')) return 'video/x-msvideo';
+  if (lower.endsWith('.ts')) return 'video/mp2t';
+  if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.apng') || lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.bmp')) return 'image/bmp';
+  if (lower.endsWith('.avif')) return 'image/avif';
+  if (lower.endsWith('.heic')) return 'image/heic';
+  if (lower.endsWith('.heif')) return 'image/heif';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.jfif')) return 'image/jpeg';
+  return fallbackKind === 'video' ? 'video/mp4' : 'image/jpeg';
 }
 
 export function getBuiltinWallpaperById(id: string): BuiltinThemeWallpaper {
@@ -293,12 +312,10 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
 }
 
 export function filterWallpaperItems<
-  T extends { title: string; favKey: string; category: 'builtin' | 'local' | 'folder' },
->(items: T[], tab: WallpaperCatalogTab, query: string, favorites: string[]): T[] {
+  T extends { title: string; category: 'builtin' | 'local' | 'folder' },
+>(items: T[], tab: WallpaperCatalogTab, query: string): T[] {
   const q = query.trim().toLowerCase();
-  const favSet = new Set(favorites);
   return items.filter((item) => {
-    if (tab === 'favorites' && !favSet.has(item.favKey)) return false;
     if (tab === 'builtin' && item.category !== 'builtin') return false;
     if (tab === 'local' && item.category !== 'local') return false;
     if (tab === 'folder' && item.category !== 'folder') return false;
@@ -306,4 +323,31 @@ export function filterWallpaperItems<
     if (q && !item.title.toLowerCase().includes(q)) return false;
     return true;
   });
+}
+
+export function getOriginBadgeLabel(
+  originTag?: string,
+  fallbackKind: 'video' | 'image' = 'image',
+): string {
+  switch (originTag) {
+    case 'mpkg-video':
+      return 'MPKG 视频';
+    case 'mpkg-gif':
+      return 'MPKG 动图';
+    case 'mpkg-image':
+      return 'MPKG 图片';
+    case 'steam-video':
+      return 'Steam 视频';
+    case 'folder-gif':
+    case 'local-gif':
+      return 'GIF 动图';
+    case 'folder-video':
+    case 'local-video':
+      return '视频';
+    case 'folder-image':
+    case 'local-image':
+      return '图片';
+    default:
+      return fallbackKind === 'video' ? '视频' : '图片';
+  }
 }

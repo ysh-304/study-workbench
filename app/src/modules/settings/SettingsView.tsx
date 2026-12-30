@@ -20,14 +20,19 @@ import {
   toggleModuleEnabled,
 } from '../../core/moduleRegistry';
 import { ACCENT_PRESETS } from '../../core/themes';
-import { describeGlobalWallpaper, getBuiltinWallpaperById } from '../../core/wallpapers';
+import {
+  BUILTIN_THEME_WALLPAPERS,
+  describeGlobalWallpaper,
+  getOriginBadgeLabel,
+} from '../../core/wallpapers';
 import { DEFAULT_LOCK_MOTTO } from '../../db/defaults';
 import { useFocusState } from '../../context/FocusContext';
 import { useWorkbench } from '../../context/WorkbenchContext';
-import type { ThemeMode } from '../../types/models';
+import type { GlobalWallpaperSource, ThemeMode } from '../../types/models';
 import { downloadBackupJson, validateBackupPayload } from '../../utils/backup';
 import { formatBytes } from '../../utils/dateStats';
 import { PinLockModal } from '../../components/common/PinLockModal';
+import { WallpaperTileCard } from '../../components/common/WallpaperTileCard';
 import type { AppUpdaterController } from '../../hooks/useAppUpdater';
 import { AllowedAppsModal } from '../focus/AllowedAppsModal';
 import { LockMottoModal } from '../focus/LockMottoModal';
@@ -61,21 +66,67 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
   const wp = settings.wallpaper;
   const wpActive = wp.source !== 'none';
   const wpLabel = describeGlobalWallpaper(wp, mediaBlobs, folderWallpapers);
-  const wpThumbCss =
-    wp.source === 'builtin'
-      ? getBuiltinWallpaperById(wp.selectedId).previewCss
-      : wp.source === 'system-live'
-        ? 'radial-gradient(circle at 28% 24%, rgba(56,189,248,0.68), transparent 55%), linear-gradient(145deg, #07122a 0%, #162a61 58%, #3b2a6e 100%)'
-        : undefined;
-  const wpThumbUrl =
-    wp.source === 'local'
-      ? (() => {
-          const item = mediaBlobs.find((m) => m.id === wp.selectedId);
-          return item && item.kind === 'wallpaper-image' ? mediaUrlMap.get(item.id) : undefined;
-        })()
-      : wp.source === 'folder'
-        ? folderWallpapers.find((f) => f.id === wp.selectedId)?.thumbUrl ?? undefined
-        : undefined;
+
+  const quickWallpapers = (() => {
+    const localItems = mediaBlobs
+      .filter((m) => m.kind === 'wallpaper-image' || m.kind === 'wallpaper-video')
+      .map((m) => {
+        const isVideo = m.kind === 'wallpaper-video';
+        const url = mediaUrlMap.get(m.id) ?? null;
+        return {
+          key: `local:${m.id}`,
+          source: 'local' as GlobalWallpaperSource,
+          id: m.id,
+          title: m.name,
+          badge: getOriginBadgeLabel(m.originTag, isVideo ? 'video' : 'image'),
+          isVideo,
+          tone: 'dark' as const,
+          previewCss: undefined as string | undefined,
+          imageUrl: m.thumbDataUrl ?? (!isVideo ? url : null),
+          videoUrl: isVideo && !m.thumbDataUrl ? url : null,
+        };
+      });
+
+    const folderItems = folderWallpapers.map((item) => {
+      const isAnimatedGif =
+        (item.originTag === 'folder-gif' || item.originTag === 'mpkg-gif') &&
+        item.sizeBytes <= 4 * 1024 * 1024;
+      return {
+        key: `folder:${item.id}`,
+        source: 'folder' as GlobalWallpaperSource,
+        id: item.id,
+        title: item.title,
+        badge: getOriginBadgeLabel(item.originTag, item.mediaKind),
+        isVideo: item.mediaKind === 'video',
+        tone: 'dark' as const,
+        previewCss: undefined as string | undefined,
+        imageUrl: isAnimatedGif ? item.mediaUrl : item.thumbUrl,
+        videoUrl: null as string | null,
+      };
+    });
+
+    const builtinItems = BUILTIN_THEME_WALLPAPERS.map((item) => ({
+      key: `builtin:${item.id}`,
+      source: 'builtin' as GlobalWallpaperSource,
+      id: item.id,
+      title: item.name,
+      badge: item.tag,
+      isVideo: false,
+      tone: item.tone,
+      previewCss: item.previewCss,
+      imageUrl: null as string | null,
+      videoUrl: null as string | null,
+    }));
+
+    const all = [...localItems, ...folderItems, ...builtinItems];
+    const activeKey = `${wp.source}:${wp.selectedId}`;
+    const activeIdx = all.findIndex((item) => item.key === activeKey);
+    if (activeIdx >= 6) {
+      const [hit] = all.splice(activeIdx, 1);
+      all.unshift(hit);
+    }
+    return { items: all.slice(0, 6), total: all.length };
+  })();
 
   const handleImport = async (file?: File) => {
     if (!file) return;
@@ -225,22 +276,12 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
           ))}
         </div>
 
-        {/* 全局动态壁纸与液态玻璃入口卡 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-elevated/70 p-3.5">
-          <div className="flex min-w-0 items-center gap-3">
-            <div
-              aria-hidden="true"
-              className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border-subtle bg-card"
-              style={wpThumbCss ? { background: wpThumbCss } : undefined}
-            >
-              {wpThumbUrl ? (
-                <img src={wpThumbUrl} alt="" className="h-full w-full object-cover" />
-              ) : !wpThumbCss ? (
-                <Sparkles className={`h-4 w-4 ${wpActive ? 'text-accent' : 'text-txt-muted'}`} />
-              ) : null}
-            </div>
+        {/* 全局动态壁纸与液态玻璃快捷预览网格 */}
+        <div className="space-y-3 rounded-2xl border border-border-subtle bg-elevated/70 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
+                <Sparkles className={`h-3.5 w-3.5 shrink-0 ${wpActive ? 'text-accent' : 'text-txt-muted'}`} aria-hidden="true" />
                 <span className="text-xs font-bold text-txt">全局壁纸与液态玻璃</span>
                 <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
                   {wpActive ? (effectiveTheme === 'dark' ? '深色玻璃' : '浅色玻璃') : '纯色'}
@@ -248,26 +289,46 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
               </div>
               <div className="mt-0.5 truncate text-[11px] text-txt-muted">{wpLabel}</div>
             </div>
-          </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {wpActive && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              {wpActive && (
+                <button
+                  type="button"
+                  disabled={wp.source === 'system-live' && isForceLockActive}
+                  onClick={() => void selectGlobalWallpaper('none', '', { isForceLockActive })}
+                  className="wb-btn wb-btn-ghost h-8 px-2.5 text-xs"
+                >
+                  恢复纯色
+                </button>
+              )}
               <button
                 type="button"
-                disabled={wp.source === 'system-live' && isForceLockActive}
-                onClick={() => void selectGlobalWallpaper('none', '', { isForceLockActive })}
-                className="wb-btn wb-btn-ghost h-8 px-2.5 text-xs"
+                onClick={() => setWallpaperOpen(true)}
+                className="wb-btn wb-btn-primary h-8 px-3 text-xs"
               >
-                恢复纯色
+                {quickWallpapers.total > 6 ? `全部壁纸库（${quickWallpapers.total}）` : '打开壁纸库'}
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setWallpaperOpen(true)}
-              className="wb-btn wb-btn-primary h-8 px-3 text-xs"
-            >
-              打开壁纸库
-            </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            {quickWallpapers.items.map((item) => (
+              <WallpaperTileCard
+                key={item.key}
+                title={item.title}
+                badge={item.badge}
+                tone={item.tone}
+                isVideo={item.isVideo}
+                previewCss={item.previewCss}
+                imageUrl={item.imageUrl}
+                videoUrl={item.videoUrl}
+                selected={wp.source === item.source && wp.selectedId === item.id}
+                ariaLabel={`快捷应用壁纸 ${item.title}`}
+                onSelect={() =>
+                  void selectGlobalWallpaper(item.source, item.id, { isForceLockActive })
+                }
+              />
+            ))}
           </div>
         </div>
       </section>

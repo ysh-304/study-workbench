@@ -5,7 +5,11 @@ import {
   BUILTIN_STUDY_SCENES,
   FOLLOW_GLOBAL_SCENE_ID,
 } from '../../core/scenes';
-import { describeGlobalWallpaper, inferWallpaperMediaKind } from '../../core/wallpapers';
+import {
+  WALLPAPER_FILE_ACCEPT,
+  describeGlobalWallpaper,
+  inferWallpaperMediaKind,
+} from '../../core/wallpapers';
 import { useWorkbench } from '../../context/WorkbenchContext';
 import type { AmbientParticlePreset, FocusHudPosition } from '../../types/models';
 import { formatBytes } from '../../utils/dateStats';
@@ -85,7 +89,7 @@ export function SceneAudioDrawer({ open, onClose }: SceneAudioDrawerProps) {
             <input
               ref={wallInputRef}
               type="file"
-              accept="image/*,video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv,.m4v,.gif,.webp,.avif"
+              accept={WALLPAPER_FILE_ACCEPT}
               className="hidden"
               onChange={(e) => {
                 void handleImportWallpaper(e.target.files?.[0]);

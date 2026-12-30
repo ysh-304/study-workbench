@@ -13,10 +13,13 @@ import { Capacitor } from '@capacitor/core';
 import { applyThemeToDom, resolveEffectiveTheme } from '../core/themes';
 import {
   DEFAULT_WALLPAPER_SETTINGS,
+  guessMimeType,
   inferWallpaperMediaKind,
+  isGifMedia,
+  isMpkgFile,
   normalizeWallpaperSettings,
-  toggleFavoriteKey,
 } from '../core/wallpapers';
+import { parseMpkgFile } from '../core/mpkgParser';
 import {
   DEFAULT_SYSTEM_WALLPAPER_STATUS,
   wallpaperBridge,
@@ -110,7 +113,6 @@ interface WorkbenchContextValue {
     selectedId: string,
     options?: { isForceLockActive?: boolean },
   ) => Promise<void>;
-  toggleWallpaperFavorite: (favKey: string) => Promise<void>;
   pickWallpaperFolder: () => Promise<void>;
   refreshWallpaperFolders: () => Promise<void>;
   removeWallpaperFolder: (folderId: string) => Promise<void>;
@@ -419,22 +421,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     [pushToast],
   );
 
-  const toggleWallpaperFavorite = useCallback(async (favKey: string) => {
-    setSettings((prev) => {
-      const current = prev.wallpaper ?? DEFAULT_WALLPAPER_SETTINGS;
-      const next: AppSettings = {
-        ...prev,
-        wallpaper: {
-          ...current,
-          favorites: toggleFavoriteKey(current.favorites, favKey),
-        },
-        updatedAt: Date.now(),
-      };
-      void dbSaveSettings(next);
-      return next;
-    });
-  }, []);
-
   const pickWallpaperFolder = useCallback(async () => {
     setFolderLoading(true);
     try {
@@ -623,6 +609,34 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   const importMediaFile = useCallback(
     async (file: File, kind: MediaBlobKind): Promise<MediaBlobRecord | null> => {
+      if (kind !== 'audio' && isMpkgFile(file.name)) {
+        const parsed = await parseMpkgFile(file, file.name);
+        if (!parsed.ok) {
+          pushToast(parsed.message, 'error');
+          return null;
+        }
+        const maxBytes = parsed.mediaKind === 'wallpaper-video' ? 80 * 1024 * 1024 : 20 * 1024 * 1024;
+        if (parsed.sizeBytes > maxBytes) {
+          pushToast(`提取的媒体过大，上限为 ${Math.round(maxBytes / 1024 / 1024)} MB`, 'error');
+          return null;
+        }
+        const record: MediaBlobRecord = {
+          id: `custom:${parsed.mediaKind}:${makeId('media')}`,
+          kind: parsed.mediaKind,
+          name: parsed.title,
+          mimeType: parsed.mimeType,
+          sizeBytes: parsed.sizeBytes,
+          blob: parsed.blob,
+          thumbDataUrl: parsed.thumbDataUrl,
+          originTag: parsed.originTag,
+          createdAt: Date.now(),
+        };
+        await dbSaveMediaBlob(record);
+        setMediaBlobs((prev) => [record, ...prev]);
+        pushToast(`已从 MPKG 解析导入「${record.name}」`, 'success');
+        return record;
+      }
+
       const resolvedKind: MediaBlobKind =
         kind === 'audio' ? 'audio' : inferWallpaperMediaKind(file.name, file.type);
       const maxBytes = resolvedKind === 'wallpaper-video' ? 80 * 1024 * 1024 : 20 * 1024 * 1024;
@@ -631,18 +645,25 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         return null;
       }
       const fallbackMime =
+        resolvedKind === 'audio'
+          ? 'audio/mpeg'
+          : guessMimeType(file.name, resolvedKind === 'wallpaper-video' ? 'video' : 'image');
+      const originTag =
         resolvedKind === 'wallpaper-video'
-          ? 'video/mp4'
-          : resolvedKind === 'audio'
-            ? 'audio/mpeg'
-            : 'image/jpeg';
+          ? 'local-video'
+          : resolvedKind === 'wallpaper-image'
+            ? isGifMedia(file.name, file.type)
+              ? 'local-gif'
+              : 'local-image'
+            : undefined;
       const record: MediaBlobRecord = {
         id: `custom:${resolvedKind}:${makeId('media')}`,
         kind: resolvedKind,
         name: file.name.replace(/\.[^.]+$/, '') || '自定义素材',
-        mimeType: file.type || fallbackMime,
+        mimeType: file.type && file.type !== 'application/octet-stream' ? file.type : fallbackMime,
         sizeBytes: file.size,
         blob: file,
+        originTag,
         createdAt: Date.now(),
       };
       await dbSaveMediaBlob(record);
@@ -793,7 +814,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     updateFocusScreen,
     updateWallpaper,
     selectGlobalWallpaper,
-    toggleWallpaperFavorite,
     pickWallpaperFolder,
     refreshWallpaperFolders,
     removeWallpaperFolder,

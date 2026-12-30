@@ -219,13 +219,19 @@ public final class LocalMediaStreamServer {
                 sendSimpleError(out, 404, "File Unavailable");
                 return;
             }
-            long totalLength = afd.getLength();
-            if (totalLength < 0) {
+            long fileTotal = afd.getLength();
+            if (fileTotal < 0) {
                 ParcelFileDescriptor pfd = afd.getParcelFileDescriptor();
-                if (pfd != null) totalLength = pfd.getStatSize();
+                if (pfd != null) fileTotal = pfd.getStatSize();
             }
-            if (totalLength < 0 && entry.sizeBytes > 0) {
-                totalLength = entry.sizeBytes;
+            long baseSlice = Math.max(0L, entry.sliceOffset);
+            long totalLength;
+            if (entry.sliceLength > 0) {
+                totalLength = (fileTotal > 0)
+                    ? Math.min(entry.sliceLength, Math.max(0L, fileTotal - baseSlice))
+                    : entry.sliceLength;
+            } else {
+                totalLength = fileTotal >= 0 ? fileTotal : (entry.sizeBytes > 0 ? entry.sizeBytes : -1L);
             }
 
             if (rangeHeader != null && totalLength > 0) {
@@ -247,7 +253,7 @@ public final class LocalMediaStreamServer {
                 String contentRange = "bytes " + start + "-" + end + "/" + totalLength;
                 sendHeaders(out, 206, "Partial Content", entry.mimeType, contentLen, contentRange, "no-store");
                 if (!headOnly) {
-                    streamFromAfd(afd, start, contentLen, out);
+                    streamFromAfd(afd, baseSlice + start, contentLen, out);
                 }
                 out.flush();
                 return;
@@ -256,9 +262,10 @@ public final class LocalMediaStreamServer {
             sendHeaders(out, 200, "OK", entry.mimeType, totalLength >= 0 ? totalLength : -1, null, "no-store");
             if (!headOnly) {
                 if (totalLength >= 0) {
-                    streamFromAfd(afd, 0, totalLength, out);
+                    streamFromAfd(afd, baseSlice, totalLength, out);
                 } else {
                     try (InputStream in = afd.createInputStream()) {
+                        if (baseSlice > 0) skipFully(in, baseSlice);
                         copyAll(in, out);
                     }
                 }

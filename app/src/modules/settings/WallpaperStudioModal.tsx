@@ -1,6 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
 import {
-  Check,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -10,23 +9,23 @@ import {
   RotateCcw,
   Search,
   Sparkles,
-  Star,
-  Trash2,
-  Video,
   X,
 } from 'lucide-react';
 import {
   BUILTIN_THEME_WALLPAPERS,
   DEFAULT_WALLPAPER_SETTINGS,
+  WALLPAPER_FILE_ACCEPT,
   describeGlobalWallpaper,
   filterWallpaperItems,
-  makeFavoriteKey,
+  getOriginBadgeLabel,
+  inferWallpaperMediaKind,
 } from '../../core/wallpapers';
 import { useFocusState } from '../../context/FocusContext';
 import { useWorkbench } from '../../context/WorkbenchContext';
 import type { WallpaperCatalogTab } from '../../types/models';
 import { formatBytes } from '../../utils/dateStats';
 import { ModalDialog } from '../../components/common/ModalDialog';
+import { WallpaperTileCard } from '../../components/common/WallpaperTileCard';
 
 interface WallpaperStudioModalProps {
   open: boolean;
@@ -39,8 +38,9 @@ const CATALOG_TABS: Array<{ id: WallpaperCatalogTab; label: string }> = [
   { id: 'local', label: '本地' },
   { id: 'folder', label: '文件夹' },
   { id: 'system', label: '系统壁纸' },
-  { id: 'favorites', label: '★ 收藏' },
 ];
+
+const MAX_INLINE_GIF_PREVIEW_BYTES = 4 * 1024 * 1024;
 
 export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProps) {
   const {
@@ -54,7 +54,6 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
     systemWallpaperStatus,
     updateWallpaper,
     selectGlobalWallpaper,
-    toggleWallpaperFavorite,
     importMediaFile,
     deleteMediaBlob,
     pickWallpaperFolder,
@@ -71,9 +70,7 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const wp = settings.wallpaper ?? DEFAULT_WALLPAPER_SETTINGS;
-  const favSet = useMemo(() => new Set(wp.favorites), [wp.favorites]);
   const isGlassActive = wp.source !== 'none';
-
   const currentLabel = describeGlobalWallpaper(wp, mediaBlobs, folderWallpapers);
 
   const localWallpapers = useMemo(
@@ -91,13 +88,11 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
           ...item,
           title: item.name,
           category: 'builtin' as const,
-          favKey: makeFavoriteKey('builtin', item.id),
         })),
         tab,
         query,
-        wp.favorites,
       ),
-    [query, tab, wp.favorites],
+    [query, tab],
   );
 
   const localFiltered = useMemo(
@@ -107,13 +102,11 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
           ...item,
           title: item.name,
           category: 'local' as const,
-          favKey: makeFavoriteKey('local', item.id),
         })),
         tab,
         query,
-        wp.favorites,
       ),
-    [localWallpapers, query, tab, wp.favorites],
+    [localWallpapers, query, tab],
   );
 
   const folderFiltered = useMemo(
@@ -122,13 +115,11 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
         folderWallpapers.map((item) => ({
           ...item,
           category: 'folder' as const,
-          favKey: makeFavoriteKey('folder', item.id),
         })),
         tab,
         query,
-        wp.favorites,
       ),
-    [folderWallpapers, query, tab, wp.favorites],
+    [folderWallpapers, query, tab],
   );
 
   const skippedScenesTotal = useMemo(
@@ -138,26 +129,16 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
 
   const handleImportLocal = async (file?: File) => {
     if (!file) return;
-    const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|m4v)$/i.test(file.name);
-    const record = await importMediaFile(file, isVideo ? 'wallpaper-video' : 'wallpaper-image');
+    const record = await importMediaFile(file, inferWallpaperMediaKind(file.name, file.type));
     if (record) {
       await selectGlobalWallpaper('local', record.id, { isForceLockActive });
     }
   };
 
-  const showBuiltinSection =
-    tab === 'all' || tab === 'builtin' || (tab === 'favorites' && builtinFiltered.length > 0);
-  const showLocalSection =
-    tab === 'all' || tab === 'local' || (tab === 'favorites' && localFiltered.length > 0);
-  const showFolderSection =
-    tab === 'all' || tab === 'folder' || (tab === 'favorites' && folderFiltered.length > 0);
+  const showBuiltinSection = tab === 'all' || tab === 'builtin';
+  const showLocalSection = tab === 'all' || tab === 'local';
+  const showFolderSection = tab === 'all' || tab === 'folder';
   const showSystemSection = tab === 'all' || tab === 'system';
-
-  const favoritesEmpty =
-    tab === 'favorites' &&
-    builtinFiltered.length === 0 &&
-    localFiltered.length === 0 &&
-    folderFiltered.length === 0;
 
   return (
     <ModalDialog
@@ -243,12 +224,6 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
           </div>
         </div>
 
-        {favoritesEmpty && (
-          <div className="rounded-2xl border border-dashed border-border-strong px-4 py-8 text-center text-xs text-txt-muted">
-            暂无收藏壁纸，点击任意壁纸右上角星标即可收藏。
-          </div>
-        )}
-
         {/* 1. 开箱即用 · 内置轻量壁纸 */}
         {showBuiltinSection && builtinFiltered.length > 0 && (
           <section className="space-y-2.5">
@@ -261,78 +236,33 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-              {builtinFiltered.map((item) => {
-                const selected = wp.source === 'builtin' && wp.selectedId === item.id;
-                const fav = favSet.has(item.favKey);
-                return (
-                  <div
-                    key={item.id}
-                    className={`group relative h-24 overflow-hidden rounded-2xl border transition ${
-                      selected
-                        ? 'border-accent ring-2 ring-accent/45'
-                        : 'border-border-subtle hover:border-border-strong'
-                    }`}
-                    style={{ background: item.previewCss }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void selectGlobalWallpaper('builtin', item.id, { isForceLockActive })
-                      }
-                      aria-label={`应用内置壁纸 ${item.name}`}
-                      className="flex h-full w-full flex-col justify-between p-2.5 text-left"
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                            item.tone === 'light'
-                              ? 'bg-slate-900/12 text-slate-900'
-                              : 'bg-white/18 text-white'
-                          }`}
-                        >
-                          {item.tag}
-                        </span>
-                        {selected && (
-                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent text-white shadow">
-                            <Check className="h-3 w-3 stroke-[2.5]" aria-hidden="true" />
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={`text-xs font-bold ${
-                          item.tone === 'light' ? 'text-slate-900' : 'text-white'
-                        }`}
-                      >
-                        {item.name}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void toggleWallpaperFavorite(item.favKey)}
-                      aria-label={fav ? `取消收藏 ${item.name}` : `收藏 ${item.name}`}
-                      className={`absolute bottom-2 right-2 flex h-6 w-6 items-center justify-center rounded-full transition ${
-                        fav
-                          ? 'bg-amber-400/90 text-slate-950'
-                          : 'bg-black/30 text-white/80 hover:bg-black/50'
-                      }`}
-                    >
-                      <Star className={`h-3 w-3 ${fav ? 'fill-current' : ''}`} aria-hidden="true" />
-                    </button>
-                  </div>
-                );
-              })}
+              {builtinFiltered.map((item) => (
+                <WallpaperTileCard
+                  key={item.id}
+                  title={item.name}
+                  badge={item.tag}
+                  tone={item.tone}
+                  previewCss={item.previewCss}
+                  selected={wp.source === 'builtin' && wp.selectedId === item.id}
+                  ariaLabel={`应用内置壁纸 ${item.name}`}
+                  onSelect={() =>
+                    void selectGlobalWallpaper('builtin', item.id, { isForceLockActive })
+                  }
+                />
+              ))}
             </div>
           </section>
         )}
 
-        {/* 2. 本地图片 / 动态视频 */}
+        {/* 2. 本地图片 / 动态视频 / .mpkg */}
         {showLocalSection && (
           <section className="space-y-2.5 border-t border-border-subtle pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-xs font-bold text-txt">本地图片 / 动态视频</h2>
-                <p className="text-[11px] text-txt-muted">支持 MP4 / WebM / MOV / MKV / GIF / WebP</p>
+                <h2 className="text-xs font-bold text-txt">本地壁纸与 MPKG 导入</h2>
+                <p className="text-[11px] text-txt-muted">
+                  支持 MP4 / WebM / MOV / MKV / GIF / WebP / 图片及 .mpkg / .pkg 壁纸包
+                </p>
               </div>
               <button
                 type="button"
@@ -345,7 +275,7 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*,video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv,.m4v,.gif,.webp,.avif"
+                accept={WALLPAPER_FILE_ACCEPT}
                 className="hidden"
                 onChange={(e) => {
                   void handleImportLocal(e.target.files?.[0]);
@@ -356,80 +286,34 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
 
             {localFiltered.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-border-strong px-4 py-4 text-center text-xs text-txt-muted">
-                {query ? '没有匹配的本地壁纸。' : '尚未导入本地图片或动态视频（上限 80 MB）。'}
+                {query ? '没有匹配的本地壁纸。' : '尚未导入本地图片、动态视频或 .mpkg 壁纸包。'}
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 {localFiltered.map((item) => {
-                  const selected = wp.source === 'local' && wp.selectedId === item.id;
-                  const fav = favSet.has(item.favKey);
-                  const url = mediaUrlMap.get(item.id) ?? '';
                   const isVideo = item.kind === 'wallpaper-video';
+                  const blobUrl = mediaUrlMap.get(item.id) ?? null;
+                  const badge = getOriginBadgeLabel(
+                    item.originTag,
+                    isVideo ? 'video' : 'image',
+                  );
                   return (
-                    <div
+                    <WallpaperTileCard
                       key={item.id}
-                      className={`relative h-24 overflow-hidden rounded-2xl border bg-slate-900 transition ${
-                        selected ? 'border-accent ring-2 ring-accent/45' : 'border-border-subtle'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void selectGlobalWallpaper('local', item.id, { isForceLockActive })
-                        }
-                        aria-label={`应用本地壁纸 ${item.name}`}
-                        className="relative h-full w-full text-left"
-                      >
-                        {url &&
-                          (isVideo ? (
-                            <video
-                              src={url}
-                              muted
-                              playsInline
-                              preload="metadata"
-                              className="h-full w-full object-cover opacity-90"
-                            />
-                          ) : (
-                            <img
-                              src={url}
-                              alt=""
-                              className="h-full w-full object-cover opacity-95"
-                            />
-                          ))}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
-                        <div className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/45 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
-                          {isVideo && <Video className="h-2.5 w-2.5" aria-hidden="true" />}
-                          <span>{isVideo ? '视频' : '图片'}</span>
-                        </div>
-                        <div className="absolute bottom-2 left-2 right-14">
-                          <div className="truncate text-xs font-bold text-white">{item.name}</div>
-                          <div className="text-[10px] text-white/75 tabular-nums">
-                            {formatBytes(item.sizeBytes)}
-                          </div>
-                        </div>
-                      </button>
-
-                      <div className="absolute bottom-2 right-2 flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => void toggleWallpaperFavorite(item.favKey)}
-                          aria-label={fav ? `取消收藏 ${item.name}` : `收藏 ${item.name}`}
-                          className={`flex h-6 w-6 items-center justify-center rounded-full ${
-                            fav ? 'bg-amber-400/90 text-slate-950' : 'bg-black/45 text-white/85'
-                          }`}
-                        >
-                          <Star className={`h-3 w-3 ${fav ? 'fill-current' : ''}`} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void deleteMediaBlob(item.id)}
-                          aria-label={`删除 ${item.name}`}
-                          className="flex h-6 w-6 items-center justify-center rounded-full bg-black/45 text-rose-200 hover:bg-rose-600"
-                        >
-                          <Trash2 className="h-3 w-3" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
+                      title={item.name}
+                      subtitle={formatBytes(item.sizeBytes)}
+                      badge={badge}
+                      isVideo={isVideo}
+                      imageUrl={item.thumbDataUrl ?? (!isVideo ? blobUrl : null)}
+                      videoUrl={isVideo && !item.thumbDataUrl ? blobUrl : null}
+                      selected={wp.source === 'local' && wp.selectedId === item.id}
+                      ariaLabel={`应用本地壁纸 ${item.name}`}
+                      deleteLabel={`删除 ${item.name}`}
+                      onSelect={() =>
+                        void selectGlobalWallpaper('local', item.id, { isForceLockActive })
+                      }
+                      onDelete={() => void deleteMediaBlob(item.id)}
+                    />
                   );
                 })}
               </div>
@@ -437,14 +321,14 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
           </section>
         )}
 
-        {/* 3. 公共文件夹扫描（兼容 PC Steam Workshop 视频目录） */}
+        {/* 3. 公共文件夹扫描（兼容 .mpkg / PC Steam / 全常见动图视频） */}
         {showFolderSection && (
           <section className="space-y-2.5 border-t border-border-subtle pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-xs font-bold text-txt">公共文件夹 · 兼容 PC Steam 视频目录</h2>
+                <h2 className="text-xs font-bold text-txt">公共文件夹 · 兼容 .mpkg 与 Steam 目录</h2>
                 <p className="text-[11px] text-txt-muted">
-                  自动识别普通图片/视频及拷入公共目录的 project.json + 封面 + 视频
+                  自动深度扫描 3 层，支持 .mpkg / .pkg 零复制切片、视频、GIF 与图片
                 </p>
               </div>
               <div className="flex items-center gap-1.5">
@@ -477,7 +361,7 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
             <div className="rounded-xl bg-elevated/70 px-3 py-2 text-[11px] leading-relaxed text-txt-secondary">
               说明：Android 11–15 沙盒硬性隔离{' '}
               <code className="rounded bg-card px-1 py-0.5 text-[10px]">/Android/data/io.wallpaperengine.weclient/</code>
-              ，第三方应用无法直接读取。请将壁纸视频或电脑端 Steam Workshop 文件夹拷入{' '}
+              ，第三方应用无法直接读取。请将 .mpkg 壁纸包、视频、GIF 或电脑 Steam 目录拷入{' '}
               <strong className="font-semibold text-txt">Download/壁纸/</strong> 等公共目录后再授权扫描。
             </div>
 
@@ -506,67 +390,31 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
 
             {skippedScenesTotal > 0 && (
               <div className="text-[11px] text-amber-600 dark:text-amber-400">
-                已自动跳过 {skippedScenesTotal} 个专有 3D 场景包（.pkg / .mpkg），如需运行 3D 交互场景请使用下方「系统动态壁纸透传」。
+                已跳过 {skippedScenesTotal} 个无可用视频/图片的纯 3D 着色器场景包，此类场景请使用下方「系统动态壁纸透传」。
               </div>
             )}
 
             {folderFiltered.length > 0 ? (
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 {folderFiltered.map((item) => {
-                  const selected = wp.source === 'folder' && wp.selectedId === item.id;
-                  const fav = favSet.has(item.favKey);
-                  const badge =
-                    item.originTag === 'steam-video'
-                      ? 'Steam 视频'
-                      : item.mediaKind === 'video'
-                        ? '视频'
-                        : '图片';
+                  const isAnimatedGif =
+                    (item.originTag === 'folder-gif' || item.originTag === 'mpkg-gif') &&
+                    item.sizeBytes <= MAX_INLINE_GIF_PREVIEW_BYTES;
+                  const previewImg = isAnimatedGif ? item.mediaUrl : item.thumbUrl;
                   return (
-                    <div
+                    <WallpaperTileCard
                       key={item.id}
-                      className={`relative h-24 overflow-hidden rounded-2xl border bg-slate-900 transition ${
-                        selected ? 'border-accent ring-2 ring-accent/45' : 'border-border-subtle'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void selectGlobalWallpaper('folder', item.id, { isForceLockActive })
-                        }
-                        aria-label={`应用文件夹壁纸 ${item.title}`}
-                        className="relative h-full w-full text-left"
-                      >
-                        {item.thumbUrl ? (
-                          <img
-                            src={item.thumbUrl}
-                            alt=""
-                            loading="lazy"
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center bg-slate-800 text-white/50">
-                            <Video className="h-6 w-6" aria-hidden="true" />
-                          </div>
-                        )}
-                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent" />
-                        <span className="absolute left-2 top-2 rounded-full bg-black/50 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                          {badge}
-                        </span>
-                        <div className="absolute bottom-2 left-2 right-9 truncate text-xs font-bold text-white">
-                          {item.title}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void toggleWallpaperFavorite(item.favKey)}
-                        aria-label={fav ? `取消收藏 ${item.title}` : `收藏 ${item.title}`}
-                        className={`absolute bottom-2 right-2 flex h-6 w-6 items-center justify-center rounded-full ${
-                          fav ? 'bg-amber-400/90 text-slate-950' : 'bg-black/45 text-white/85'
-                        }`}
-                      >
-                        <Star className={`h-3 w-3 ${fav ? 'fill-current' : ''}`} aria-hidden="true" />
-                      </button>
-                    </div>
+                      title={item.title}
+                      subtitle={item.sizeBytes > 0 ? formatBytes(item.sizeBytes) : undefined}
+                      badge={getOriginBadgeLabel(item.originTag, item.mediaKind)}
+                      isVideo={item.mediaKind === 'video'}
+                      imageUrl={previewImg}
+                      selected={wp.source === 'folder' && wp.selectedId === item.id}
+                      ariaLabel={`应用文件夹壁纸 ${item.title}`}
+                      onSelect={() =>
+                        void selectGlobalWallpaper('folder', item.id, { isForceLockActive })
+                      }
+                    />
                   );
                 })}
               </div>
@@ -575,8 +423,8 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
                 {systemWallpaperStatus.supported
                   ? folderBindings.length === 0
                     ? '尚未绑定公共壁纸目录。'
-                    : '未在已绑定目录中发现匹配的媒体文件。'
-                  : '文件夹 SAF 扫描仅在 Android 真机 APK 中可用；当前 Web 预览请使用「本地导入」。'}
+                    : '未在已绑定目录中发现匹配的媒体文件或可解析的 .mpkg 包。'
+                  : '文件夹 SAF 扫描仅在 Android 真机 APK 中可用；当前 Web 预览请使用上方「本地导入」（同样支持 .mpkg / GIF / 视频）。'}
               </div>
             )}
           </section>

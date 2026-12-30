@@ -2,6 +2,7 @@ package com.studyworkbench.app.wallpaper;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -13,6 +14,7 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -25,14 +27,15 @@ import java.util.Locale;
 
 /**
  * 纯 Android Framework DocumentsContract 实现的公共文件夹壁纸扫描器（零外部 Gradle 依赖）。
- * - 严格限制遍历深度（最多 2 层）、条数（上限 200）与 project.json 读取上限（64 KB）。
- * - 自动兼容识别 PC Steam Wallpaper Engine 拷入子目录（project.json + preview.* + 视频/图片）。
+ * - 遍历深度最多 3 层，上限 240 条，project.json 读取上限 64 KB；
+ * - 支持全常见视频/GIF/图片格式、PC Steam Workshop 目录以及 .mpkg/.pkg 零复制切片解析。
  */
 public final class WallpaperFolderScanner {
-    public static final int MAX_ITEMS = 200;
+    public static final int MAX_ITEMS = 240;
+    public static final int MAX_DEPTH = 3;
     public static final int MAX_PROJECT_JSON_BYTES = 64 * 1024;
     private static final int MAX_THUMB_DIM = 360;
-    private static final int MAX_CACHED_THUMBS = 60;
+    private static final int MAX_CACHED_THUMBS = 80;
 
     private WallpaperFolderScanner() {}
 
@@ -41,11 +44,15 @@ public final class WallpaperFolderScanner {
         public final String folderId;
         public final String title;
         public final String mediaKind;   // "video" | "image"
-        public final String originTag;   // "steam-video" | "folder-video" | "folder-image"
+        public final String originTag;   // "mpkg-video"|"mpkg-gif"|"mpkg-image"|"steam-video"|"folder-video"|"folder-gif"|"folder-image"
         public final Uri mediaUri;
         public final Uri thumbUri;       // 可为 null（视频无封面时由本地流服务抽首帧）
         public final String mimeType;
         public final long sizeBytes;
+        public final long sliceOffset;
+        public final long sliceLength;   // <=0 表示整文件
+        public final long thumbSliceOffset;
+        public final long thumbSliceLength; // <=0 表示整文件
 
         public ScannedEntry(
             String id,
@@ -58,6 +65,24 @@ public final class WallpaperFolderScanner {
             String mimeType,
             long sizeBytes
         ) {
+            this(id, folderId, title, mediaKind, originTag, mediaUri, thumbUri, mimeType, sizeBytes, 0L, -1L, 0L, -1L);
+        }
+
+        public ScannedEntry(
+            String id,
+            String folderId,
+            String title,
+            String mediaKind,
+            String originTag,
+            Uri mediaUri,
+            Uri thumbUri,
+            String mimeType,
+            long sizeBytes,
+            long sliceOffset,
+            long sliceLength,
+            long thumbSliceOffset,
+            long thumbSliceLength
+        ) {
             this.id = id;
             this.folderId = folderId;
             this.title = title;
@@ -67,6 +92,10 @@ public final class WallpaperFolderScanner {
             this.thumbUri = thumbUri;
             this.mimeType = mimeType;
             this.sizeBytes = sizeBytes;
+            this.sliceOffset = Math.max(0L, sliceOffset);
+            this.sliceLength = sliceLength;
+            this.thumbSliceOffset = Math.max(0L, thumbSliceOffset);
+            this.thumbSliceLength = thumbSliceLength;
         }
     }
 
@@ -146,99 +175,123 @@ public final class WallpaperFolderScanner {
         if (remainingBudget <= 0) return result;
         ContentResolver resolver = ctx.getContentResolver();
         String rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
-        List<DocNode> rootChildren = queryChildren(resolver, treeUri, rootDocId);
-
-        for (DocNode child : rootChildren) {
-            if (result.entries.size() >= remainingBudget) break;
-            if (child.isDirectory()) {
-                scanSubDirectory(resolver, treeUri, folderId, child, result, remainingBudget);
-            } else {
-                ScannedEntry direct = buildDirectEntry(folderId, child, null, false);
-                if (direct != null) {
-                    result.entries.add(direct);
-                }
-            }
-        }
+        scanDirectoryRecursive(ctx, resolver, treeUri, folderId, rootDocId, "", 1, result, remainingBudget);
         return result;
     }
 
-    private static void scanSubDirectory(
+    private static void scanDirectoryRecursive(
+        Context ctx,
         ContentResolver resolver,
         Uri treeUri,
         String folderId,
-        DocNode dirNode,
+        String dirDocId,
+        String dirName,
+        int depth,
         FolderScanResult result,
         int remainingBudget
     ) {
-        List<DocNode> children = queryChildren(resolver, treeUri, dirNode.docId);
+        if (depth > MAX_DEPTH || result.entries.size() >= remainingBudget) return;
+        List<DocNode> children = queryChildren(resolver, treeUri, dirDocId);
         if (children.isEmpty()) return;
 
         DocNode projectJson = null;
-        boolean hasPkg = false;
-        for (DocNode item : children) {
-            if (item.isDirectory()) continue;
-            String lower = item.name.toLowerCase(Locale.US);
-            if ("project.json".equals(lower)) {
-                projectJson = item;
-            } else if (lower.endsWith(".pkg") || lower.endsWith(".mpkg")) {
-                hasPkg = true;
+        if (depth >= 2) {
+            for (DocNode item : children) {
+                if (!item.isDirectory() && "project.json".equalsIgnoreCase(item.name)) {
+                    projectJson = item;
+                    break;
+                }
             }
         }
 
         if (projectJson != null) {
-            JSONObject meta = readProjectJson(resolver, projectJson.uri);
-            String title = meta != null ? meta.optString("title", "").trim() : "";
-            String type = meta != null ? meta.optString("type", "").trim().toLowerCase(Locale.US) : "";
-            String targetFile = meta != null ? meta.optString("file", "").trim() : "";
-            String previewFile = meta != null ? meta.optString("preview", "").trim() : "";
-
-            DocNode mediaNode = findByNameIgnoreCase(children, targetFile);
-            if (mediaNode == null || classifyMediaKind(mediaNode.name, mediaNode.mimeType) == null) {
-                mediaNode = pickBestMediaFallback(children);
-            }
-
-            if (mediaNode != null) {
-                String kind = classifyMediaKind(mediaNode.name, mediaNode.mimeType);
-                if (kind != null) {
-                    DocNode previewNode = findByNameIgnoreCase(children, previewFile);
-                    if (previewNode == null || !"image".equals(classifyMediaKind(previewNode.name, previewNode.mimeType))) {
-                        previewNode = findDefaultPreview(children);
-                    }
-                    String displayTitle = !title.isEmpty() ? title : (!dirNode.name.isEmpty() ? dirNode.name : stripExtension(mediaNode.name));
-                    boolean isSteamVideo = "video".equals(kind);
-                    String originTag = isSteamVideo ? "steam-video" : "folder-image";
-                    Uri thumbUri = previewNode != null ? previewNode.uri : ("image".equals(kind) ? mediaNode.uri : null);
-                    String id = stableHash(folderId + "|" + mediaNode.uri.toString(), 20);
-                    String mime = resolveMimeType(mediaNode.name, mediaNode.mimeType, kind);
-                    result.entries.add(new ScannedEntry(
-                        id,
-                        folderId,
-                        displayTitle,
-                        kind,
-                        originTag,
-                        mediaNode.uri,
-                        thumbUri,
-                        mime,
-                        mediaNode.sizeBytes
-                    ));
-                    return;
-                }
-            }
-
-            if (hasPkg || "scene".equals(type) || "web".equals(type)) {
-                result.skippedSceneCount++;
-            }
+            handleSteamProjectDir(ctx, resolver, folderId, dirName, children, projectJson, result);
             return;
         }
 
-        // 普通一级子目录：直接扫描其中的受支持媒体（不再下钻第 3 层）
         for (DocNode item : children) {
             if (result.entries.size() >= remainingBudget) break;
-            if (item.isDirectory()) continue;
-            ScannedEntry entry = buildDirectEntry(folderId, item, null, false);
-            if (entry != null) {
-                result.entries.add(entry);
+            if (item.isDirectory()) {
+                if (depth < MAX_DEPTH) {
+                    scanDirectoryRecursive(
+                        ctx, resolver, treeUri, folderId,
+                        item.docId, item.name, depth + 1, result, remainingBudget
+                    );
+                }
+                continue;
             }
+            if (isPackageFile(item.name)) {
+                MpkgContainerParser.ParsedMpkg parsed =
+                    MpkgContainerParser.parseMpkg(ctx, folderId, item.uri, item.name, item.sizeBytes);
+                if (parsed.entry != null) {
+                    result.entries.add(parsed.entry);
+                } else if (parsed.skippedScene) {
+                    result.skippedSceneCount++;
+                }
+                continue;
+            }
+            ScannedEntry direct = buildDirectEntry(folderId, item, null, false);
+            if (direct != null) {
+                result.entries.add(direct);
+            }
+        }
+    }
+
+    private static void handleSteamProjectDir(
+        Context ctx,
+        ContentResolver resolver,
+        String folderId,
+        String dirName,
+        List<DocNode> children,
+        DocNode projectJson,
+        FolderScanResult result
+    ) {
+        JSONObject meta = readProjectJson(resolver, projectJson.uri);
+        String title = meta != null ? meta.optString("title", "").trim() : "";
+        String type = meta != null ? meta.optString("type", "").trim().toLowerCase(Locale.US) : "";
+        String targetFile = meta != null ? meta.optString("file", "").trim() : "";
+        String previewFile = meta != null ? meta.optString("preview", "").trim() : "";
+
+        DocNode mediaNode = findByNameIgnoreCase(children, targetFile);
+        if (mediaNode == null || classifyMediaKind(mediaNode.name, mediaNode.mimeType) == null) {
+            mediaNode = pickBestMediaFallback(children);
+        }
+
+        if (mediaNode != null) {
+            String kind = classifyMediaKind(mediaNode.name, mediaNode.mimeType);
+            if (kind != null) {
+                DocNode previewNode = findByNameIgnoreCase(children, previewFile);
+                if (previewNode == null || !"image".equals(classifyMediaKind(previewNode.name, previewNode.mimeType))) {
+                    previewNode = findDefaultPreview(children);
+                }
+                String displayTitle = !title.isEmpty() ? title : (!dirName.isEmpty() ? dirName : stripExtension(mediaNode.name));
+                boolean isGif = isGifNameOrMime(mediaNode.name, mediaNode.mimeType);
+                String originTag = "video".equals(kind) ? "steam-video" : (isGif ? "folder-gif" : "folder-image");
+                Uri thumbUri = previewNode != null ? previewNode.uri : ("image".equals(kind) ? mediaNode.uri : null);
+                String id = stableHash(folderId + "|" + mediaNode.uri.toString(), 20);
+                String mime = resolveMimeType(mediaNode.name, mediaNode.mimeType, kind);
+                result.entries.add(new ScannedEntry(
+                    id, folderId, displayTitle, kind, originTag,
+                    mediaNode.uri, thumbUri, mime, mediaNode.sizeBytes
+                ));
+                return;
+            }
+        }
+
+        // 若 Steam 子目录内打包了 .mpkg / .pkg，尝试零复制解析
+        for (DocNode item : children) {
+            if (!item.isDirectory() && isPackageFile(item.name)) {
+                MpkgContainerParser.ParsedMpkg parsed =
+                    MpkgContainerParser.parseMpkg(ctx, folderId, item.uri, !title.isEmpty() ? title : item.name, item.sizeBytes);
+                if (parsed.entry != null) {
+                    result.entries.add(parsed.entry);
+                    return;
+                }
+            }
+        }
+
+        if ("scene".equals(type) || "web".equals(type)) {
+            result.skippedSceneCount++;
         }
     }
 
@@ -250,9 +303,10 @@ public final class WallpaperFolderScanner {
     ) {
         String kind = classifyMediaKind(node.name, node.mimeType);
         if (kind == null) return null;
+        boolean isGif = isGifNameOrMime(node.name, node.mimeType);
         String originTag = "video".equals(kind)
             ? (markSteam ? "steam-video" : "folder-video")
-            : "folder-image";
+            : (isGif ? "folder-gif" : "folder-image");
         String id = stableHash(folderId + "|" + node.uri.toString(), 20);
         String mime = resolveMimeType(node.name, node.mimeType, kind);
         Uri thumbUri = overrideThumb != null ? overrideThumb : ("image".equals(kind) ? node.uri : null);
@@ -356,15 +410,30 @@ public final class WallpaperFolderScanner {
         return bestVideo;
     }
 
+    static boolean isPackageFile(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.US);
+        return lower.endsWith(".mpkg") || lower.endsWith(".pkg");
+    }
+
+    static boolean isGifNameOrMime(String name, String mimeType) {
+        String lowerName = name != null ? name.toLowerCase(Locale.US) : "";
+        String lowerMime = mimeType != null ? mimeType.toLowerCase(Locale.US) : "";
+        return lowerName.endsWith(".gif") || "image/gif".equals(lowerMime);
+    }
+
     static String classifyMediaKind(String name, String mimeType) {
         String lowerName = name != null ? name.toLowerCase(Locale.US) : "";
         String lowerMime = mimeType != null ? mimeType.toLowerCase(Locale.US) : "";
-        if (lowerName.endsWith(".mp4") || lowerName.endsWith(".webm") || lowerName.endsWith(".mov")
-            || lowerName.endsWith(".mkv") || lowerName.endsWith(".m4v")) {
+        if (lowerName.endsWith(".mp4") || lowerName.endsWith(".m4v") || lowerName.endsWith(".webm")
+            || lowerName.endsWith(".mov") || lowerName.endsWith(".mkv") || lowerName.endsWith(".3gp")
+            || lowerName.endsWith(".ogv") || lowerName.endsWith(".ts") || lowerName.endsWith(".avi")) {
             return "video";
         }
-        if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") || lowerName.endsWith(".png")
-            || lowerName.endsWith(".webp") || lowerName.endsWith(".gif") || lowerName.endsWith(".avif")) {
+        if (lowerName.endsWith(".gif") || lowerName.endsWith(".webp") || lowerName.endsWith(".png")
+            || lowerName.endsWith(".apng") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")
+            || lowerName.endsWith(".jfif") || lowerName.endsWith(".bmp") || lowerName.endsWith(".avif")
+            || lowerName.endsWith(".heic") || lowerName.endsWith(".heif")) {
             return "image";
         }
         if (lowerMime.startsWith("video/")) return "video";
@@ -381,12 +450,19 @@ public final class WallpaperFolderScanner {
         if (lower.endsWith(".webm")) return "video/webm";
         if (lower.endsWith(".mov")) return "video/quicktime";
         if (lower.endsWith(".mkv")) return "video/x-matroska";
+        if (lower.endsWith(".3gp")) return "video/3gpp";
+        if (lower.endsWith(".ogv")) return "video/ogg";
+        if (lower.endsWith(".avi")) return "video/x-msvideo";
+        if (lower.endsWith(".ts")) return "video/mp2t";
         if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) return "video/mp4";
         if (lower.endsWith(".gif")) return "image/gif";
         if (lower.endsWith(".webp")) return "image/webp";
         if (lower.endsWith(".avif")) return "image/avif";
-        if (lower.endsWith(".png")) return "image/png";
-        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".bmp")) return "image/bmp";
+        if (lower.endsWith(".heic")) return "image/heic";
+        if (lower.endsWith(".heif")) return "image/heif";
+        if (lower.endsWith(".png") || lower.endsWith(".apng")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".jfif")) return "image/jpeg";
         return "video".equals(kind) ? "video/mp4" : "image/jpeg";
     }
 
@@ -409,10 +485,13 @@ public final class WallpaperFolderScanner {
 
         Bitmap bmp = null;
         try {
-            if (entry.thumbUri != null) {
+            if (entry.thumbUri != null && entry.thumbSliceLength > 0) {
+                bmp = decodeScaledSliceBitmap(ctx, entry.thumbUri, entry.thumbSliceOffset, entry.thumbSliceLength, MAX_THUMB_DIM);
+            } else if (entry.thumbUri != null) {
                 bmp = decodeScaledBitmap(ctx.getContentResolver(), entry.thumbUri, MAX_THUMB_DIM);
-            } else if ("video".equals(entry.mediaKind)) {
-                bmp = extractVideoFrame(ctx, entry.mediaUri, MAX_THUMB_DIM);
+            }
+            if (bmp == null && "video".equals(entry.mediaKind)) {
+                bmp = extractVideoFrame(ctx, entry, MAX_THUMB_DIM);
             }
             if (bmp == null) return null;
 
@@ -465,10 +544,62 @@ public final class WallpaperFolderScanner {
         }
     }
 
-    private static Bitmap extractVideoFrame(Context ctx, Uri videoUri, int maxDim) {
+    private static Bitmap decodeScaledSliceBitmap(
+        Context ctx,
+        Uri uri,
+        long offset,
+        long length,
+        int maxDim
+    ) {
+        try (AssetFileDescriptor afd = ctx.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+            if (afd == null) return null;
+            long base = Math.max(0L, afd.getStartOffset()) + Math.max(0L, offset);
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (FileInputStream fis = afd.createInputStream()) {
+                fis.getChannel().position(base);
+                BitmapFactory.decodeStream(MpkgContainerParser.openBoundedStream(fis, length), null, bounds);
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
+
+            int sample = 1;
+            int longest = Math.max(bounds.outWidth, bounds.outHeight);
+            while (longest / sample > maxDim * 2) sample *= 2;
+
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap decoded;
+            try (AssetFileDescriptor afd2 = ctx.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                if (afd2 == null) return null;
+                long base2 = Math.max(0L, afd2.getStartOffset()) + Math.max(0L, offset);
+                try (FileInputStream fis2 = afd2.createInputStream()) {
+                    fis2.getChannel().position(base2);
+                    decoded = BitmapFactory.decodeStream(MpkgContainerParser.openBoundedStream(fis2, length), null, opts);
+                }
+            }
+            return scaleDown(decoded, maxDim);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Bitmap extractVideoFrame(Context ctx, ScannedEntry entry, int maxDim) {
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
-            retriever.setDataSource(ctx, videoUri);
+            if (entry.sliceLength > 0) {
+                try (AssetFileDescriptor afd = ctx.getContentResolver().openAssetFileDescriptor(entry.mediaUri, "r")) {
+                    if (afd == null) return null;
+                    retriever.setDataSource(
+                        afd.getFileDescriptor(),
+                        Math.max(0L, afd.getStartOffset()) + Math.max(0L, entry.sliceOffset),
+                        entry.sliceLength
+                    );
+                    Bitmap frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                    if (frame == null) frame = retriever.getFrameAtTime(-1);
+                    return scaleDown(frame, maxDim);
+                }
+            }
+            retriever.setDataSource(ctx, entry.mediaUri);
             Bitmap frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
             if (frame == null) frame = retriever.getFrameAtTime(-1);
             return scaleDown(frame, maxDim);

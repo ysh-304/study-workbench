@@ -71,7 +71,7 @@ export function createDefaultSettings(now = Date.now()): AppSettings {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     theme: 'system',
     accentColor: 'sky',
-    wallpaper: { ...DEFAULT_WALLPAPER_SETTINGS, favorites: [] },
+    wallpaper: { ...DEFAULT_WALLPAPER_SETTINGS },
     enabledModules: ['focus', 'todos', 'notes', 'checkin'],
     dashboard: {
       showKpi: true,

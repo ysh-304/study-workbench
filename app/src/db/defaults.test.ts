@@ -19,7 +19,6 @@ describe('clean workbench defaults and legacy seed cleanup', () => {
     expect(data.settings.focusAllowedApps).toEqual([]);
     expect(data.settings.focusLockPin).toBe('');
     expect(data.settings.wallpaper.source).toBe('none');
-    expect(data.settings.wallpaper.favorites).toEqual([]);
   });
 
   it('identifies all v0.1.0 built-in seed records and exact-match seed checkins', () => {

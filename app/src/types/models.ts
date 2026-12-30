@@ -27,7 +27,19 @@ export type AccentPreset = 'sky' | 'indigo' | 'emerald' | 'amber';
 
 export type GlobalWallpaperSource = 'none' | 'builtin' | 'local' | 'folder' | 'system-live';
 
-export type WallpaperCatalogTab = 'all' | 'builtin' | 'local' | 'folder' | 'system' | 'favorites';
+export type WallpaperCatalogTab = 'all' | 'builtin' | 'local' | 'folder' | 'system';
+
+export type WallpaperOriginTag =
+  | 'mpkg-video'
+  | 'mpkg-gif'
+  | 'mpkg-image'
+  | 'steam-video'
+  | 'folder-video'
+  | 'folder-gif'
+  | 'folder-image'
+  | 'local-video'
+  | 'local-gif'
+  | 'local-image';
 
 export interface GlobalWallpaperSettings {
   source: GlobalWallpaperSource;
@@ -36,7 +48,6 @@ export interface GlobalWallpaperSettings {
   glassBlurPx: number;
   glassOpacity: number;
   reduceBlur: boolean;
-  favorites: string[];
 }
 
 export interface FolderWallpaperItem {
@@ -44,7 +55,7 @@ export interface FolderWallpaperItem {
   folderId: string;
   title: string;
   mediaKind: 'image' | 'video';
-  originTag: 'steam-video' | 'folder-video' | 'folder-image';
+  originTag: WallpaperOriginTag;
   mediaUrl: string;
   thumbUrl: string | null;
   sizeBytes: number;
@@ -208,6 +219,8 @@ export interface MediaBlobRecord {
   mimeType: string;
   sizeBytes: number;
   blob: Blob;
+  thumbDataUrl?: string;
+  originTag?: WallpaperOriginTag;
   createdAt: number;
 }
 
