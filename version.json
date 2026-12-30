@@ -1,8 +1,8 @@
 {
-    "version":  "0.1.0",
+    "version":  "0.2.0",
     "publishedAt":  "2026-12-31",
-    "notes":  "1. 首发版本：融合自定义 12 列 Bento 首页、沉浸自习室（6 场景+微粒+合成白噪音）、双链 Markdown 笔记与每日打卡热力图\n2. 集成 Android 原生强制锁机（单调时钟、纯数字密码/随机口令、3 次 15 秒冷却、允许应用白名单、自定义锁屏激励语、OLED 桌钟与平板居中/分屏防绕过）\n3. 接入国内 7 源并发自动更新引擎与原生五重校验直装",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.1.0/StudyWorkbench-v0.1.0.apk",
-    "apkSha256":  "2ad646cf608062e55dce88ac58e12f15fe1e2304ed9391c70771817a887b2374",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.1.0"
+    "notes":  "1. 修复首次安装自带内置示例测试数据的问题，新安装打开即为空白个人工作台（保留默认科目与基础配置）\n2. 从 v0.1.0 升级至 v0.2.0 时自动一次性清理旧版内置示例数据，同时完整保留用户自建待办、笔记、打卡与专注记录\n3. 将设置页「重置示范数据」调整为「清空全部数据」，并优化空白态守约率与笔记引导",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.2.0/StudyWorkbench-v0.2.0.apk",
+    "apkSha256":  "47aafcd5fac15d88dc0d3ae572475b776699d928832b65b274864b61c176ee82",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.2.0"
 }
