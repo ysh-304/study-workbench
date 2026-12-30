@@ -1,8 +1,8 @@
 {
-    "version":  "0.2.0",
+    "version":  "0.3.0",
     "publishedAt":  "2026-12-31",
-    "notes":  "1. 修复首次安装自带内置示例测试数据的问题，新安装打开即为空白个人工作台（保留默认科目与基础配置）\n2. 从 v0.1.0 升级至 v0.2.0 时自动一次性清理旧版内置示例数据，同时完整保留用户自建待办、笔记、打卡与专注记录\n3. 将设置页「重置示范数据」调整为「清空全部数据」，并优化空白态守约率与笔记引导",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.2.0/StudyWorkbench-v0.2.0.apk",
-    "apkSha256":  "47aafcd5fac15d88dc0d3ae572475b776699d928832b65b274864b61c176ee82",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.2.0"
+    "notes":  "1. 更换全新星夜金色沙漏书本软件图标（覆盖 Android 自适应/圆角/传统全密度与侧栏品牌图标）\n2. 将设置页检查更新简化为单个按钮，保留后台 60 秒节流静默检测、红点提醒与五重校验升级弹窗\n3. 全面升级苹果风格非对称 Bento 首页：深蓝渐变专注速启 Hero 卡与发光琥珀金进度环、7 日星期打卡卡片、双指标方卡、带月份标签的学习热力图与彩色侧栏顶栏",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.3.0/StudyWorkbench-v0.3.0.apk",
+    "apkSha256":  "fc6f825536efb65779a3d9842fcc90e7e9d15414922344472a3cc19b2b7872a4",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.3.0"
 }
