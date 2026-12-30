@@ -1,8 +1,8 @@
 {
-    "version":  "0.3.0",
+    "version":  "0.4.0",
     "publishedAt":  "2026-12-31",
-    "notes":  "1. 更换全新星夜金色沙漏书本软件图标（覆盖 Android 自适应/圆角/传统全密度与侧栏品牌图标）\n2. 将设置页检查更新简化为单个按钮，保留后台 60 秒节流静默检测、红点提醒与五重校验升级弹窗\n3. 全面升级苹果风格非对称 Bento 首页：深蓝渐变专注速启 Hero 卡与发光琥珀金进度环、7 日星期打卡卡片、双指标方卡、带月份标签的学习热力图与彩色侧栏顶栏",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.3.0/StudyWorkbench-v0.3.0.apk",
-    "apkSha256":  "fc6f825536efb65779a3d9842fcc90e7e9d15414922344472a3cc19b2b7872a4",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.3.0"
+    "notes":  "1. 新增全局动态壁纸中心（6款内置轻量微光壁纸、本地图片/视频导入、Android公共文件夹及PC Steam视频目录SAF扫描、Wallpaper Engine系统动态壁纸透传与一键联动）；2. 新增自适应浅/深色液态玻璃（Liquid Glass）视觉材质，支持背景压暗、模糊度、卡片透明度与省电去模糊实时调节；3. 沉浸自习室支持跟随全局壁纸或独立覆盖场景，并内置本地Range流服务保障动态视频循环播放与切后台自动暂停省电。",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.4.0/StudyWorkbench-v0.4.0.apk",
+    "apkSha256":  "12def7355ef2689c092161747486a3ed4a8ad47e681b5c788735d0185ca0f9cf",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.4.0"
 }
