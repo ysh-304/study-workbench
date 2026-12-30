@@ -1,0 +1,448 @@
+import { useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Download,
+  LockKeyhole,
+  Palette,
+  Puzzle,
+  RotateCcw,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { APP_VERSION } from '../../constants/version';
+import {
+  TOGGLEABLE_MODULE_IDS,
+  getModuleById,
+  moveModuleOrder,
+  toggleModuleEnabled,
+} from '../../core/moduleRegistry';
+import { ACCENT_PRESETS } from '../../core/themes';
+import { DEFAULT_LOCK_MOTTO } from '../../db/defaults';
+import { useFocusState } from '../../context/FocusContext';
+import { useWorkbench } from '../../context/WorkbenchContext';
+import type { ThemeMode } from '../../types/models';
+import { downloadBackupJson, validateBackupPayload } from '../../utils/backup';
+import { formatBytes } from '../../utils/dateStats';
+import { PinLockModal } from '../../components/common/PinLockModal';
+import type { AppUpdaterController } from '../../hooks/useAppUpdater';
+import { AllowedAppsModal } from '../focus/AllowedAppsModal';
+import { LockMottoModal } from '../focus/LockMottoModal';
+import { AutoUpdateCard } from './AutoUpdateCard';
+
+export function SettingsView({ updater }: { updater: AppUpdaterController }) {
+  const {
+    settings,
+    mediaBlobs,
+    storageStats,
+    updateSettings,
+    deleteMediaBlob,
+    getRawSnapshot,
+    restoreFromBackup,
+    resetDemoData,
+    pushToast,
+  } = useWorkbench();
+
+  const { isForceLockActive, perms, requestUsageAccess } = useFocusState();
+  const [pinOpen, setPinOpen] = useState(false);
+  const [mottoOpen, setMottoOpen] = useState(false);
+  const [appsOpen, setAppsOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const importRef = useRef<HTMLInputElement | null>(null);
+
+  const handleImport = async (file?: File) => {
+    if (!file) return;
+    const text = await file.text();
+    const checked = validateBackupPayload(text, { isForceLockActive });
+    if (!checked.ok) {
+      pushToast(checked.error, 'error');
+      return;
+    }
+    await restoreFromBackup(checked.payload);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* 可插拔模块管理 */}
+      <section className="wb-card space-y-3 p-5">
+        <div className="flex items-center gap-2 text-sm font-bold text-txt">
+          <Puzzle className="h-4 w-4 text-accent" aria-hidden="true" />
+          <span>模块开关与排序</span>
+        </div>
+
+        <div className="space-y-2">
+          {settings.enabledModules.map((id, idx) => {
+            const meta = getModuleById(id);
+            return (
+              <div
+                key={id}
+                className="flex items-center justify-between gap-2 rounded-2xl border border-border-subtle bg-elevated/60 px-3.5 py-2.5"
+              >
+                <span className="text-sm font-semibold text-txt">{meta.label}</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() =>
+                      void updateSettings({
+                        enabledModules: moveModuleOrder(settings.enabledModules, id, 'up'),
+                      })
+                    }
+                    aria-label={`上移${meta.label}`}
+                    className="wb-btn wb-btn-ghost h-8 w-8 p-0"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === settings.enabledModules.length - 1}
+                    onClick={() =>
+                      void updateSettings({
+                        enabledModules: moveModuleOrder(settings.enabledModules, id, 'down'),
+                      })
+                    }
+                    aria-label={`下移${meta.label}`}
+                    className="wb-btn wb-btn-ghost h-8 w-8 p-0"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void updateSettings({
+                        enabledModules: toggleModuleEnabled(settings.enabledModules, id),
+                      })
+                    }
+                    className="wb-btn wb-btn-outline h-8 px-3 text-xs text-rose-600 dark:text-rose-400"
+                  >
+                    隐藏
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+
+          {TOGGLEABLE_MODULE_IDS.filter((id) => !settings.enabledModules.includes(id)).map((id) => {
+            const meta = getModuleById(id);
+            return (
+              <div
+                key={id}
+                className="flex items-center justify-between gap-2 rounded-2xl border border-dashed border-border-strong px-3.5 py-2.5"
+              >
+                <span className="text-sm font-medium text-txt-muted">{meta.label}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateSettings({
+                      enabledModules: toggleModuleEnabled(settings.enabledModules, id),
+                    })
+                  }
+                  className="wb-btn wb-btn-primary h-8 px-3 text-xs"
+                >
+                  启用
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 外观与主题 */}
+      <section className="wb-card space-y-4 p-5">
+        <div className="flex items-center gap-2 text-sm font-bold text-txt">
+          <Palette className="h-4 w-4 text-accent" aria-hidden="true" />
+          <span>主题与强调色</span>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          {(
+            [
+              ['light', '浅色'],
+              ['dark', '深色'],
+              ['system', '跟随系统'],
+            ] as Array<[ThemeMode, string]>
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => void updateSettings({ theme: mode })}
+              className={`rounded-xl border py-2.5 text-xs font-semibold transition ${
+                settings.theme === mode
+                  ? 'border-accent bg-accent-soft text-accent'
+                  : 'border-border-subtle bg-elevated text-txt-secondary'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {ACCENT_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => void updateSettings({ accentColor: preset.id })}
+              className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
+                settings.accentColor === preset.id
+                  ? 'border-accent bg-accent-soft text-accent'
+                  : 'border-border-subtle bg-elevated text-txt-secondary'
+              }`}
+            >
+              <span
+                className="h-4 w-4 shrink-0 rounded-full"
+                style={{ backgroundColor: preset.swatch }}
+              />
+              <span>{preset.label}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* 专注与锁机详设 */}
+      <section className="wb-card space-y-3.5 p-5">
+        <div className="flex items-center gap-2 text-sm font-bold text-txt">
+          <LockKeyhole className="h-4 w-4 text-accent" aria-hidden="true" />
+          <span>专注与锁机配置</span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
+          <label className="space-y-1">
+            <span className="text-txt-secondary">默认番茄分钟</span>
+            <input
+              type="number"
+              min={1}
+              max={240}
+              value={settings.pomodoroFocusMin}
+              onChange={(e) =>
+                void updateSettings({
+                  pomodoroFocusMin: Math.min(240, Math.max(1, Number(e.target.value) || 25)),
+                })
+              }
+              className="wb-input tabular-nums"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-txt-secondary">每日目标分钟</span>
+            <input
+              type="number"
+              min={10}
+              max={600}
+              value={settings.dailyGoalMin}
+              onChange={(e) =>
+                void updateSettings({
+                  dailyGoalMin: Math.min(600, Math.max(10, Number(e.target.value) || 60)),
+                })
+              }
+              className="wb-input tabular-nums"
+            />
+          </label>
+          <label className="space-y-1">
+            <span className="text-txt-secondary">切屏宽限秒数</span>
+            <input
+              type="number"
+              min={5}
+              max={60}
+              value={settings.leaveGraceSec}
+              onChange={(e) =>
+                void updateSettings({
+                  leaveGraceSec: Math.min(60, Math.max(5, Number(e.target.value) || 15)),
+                })
+              }
+              className="wb-input tabular-nums"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setPinOpen(true)} className="wb-btn wb-btn-outline h-10 px-4 text-xs">
+            {settings.focusLockPin ? '修改锁屏密码' : '设置锁屏密码'}
+          </button>
+          <button type="button" onClick={() => setMottoOpen(true)} className="wb-btn wb-btn-outline h-10 px-4 text-xs">
+            编辑激励语
+          </button>
+          <button type="button" onClick={() => setAppsOpen(true)} className="wb-btn wb-btn-outline h-10 px-4 text-xs">
+            允许应用 · {settings.focusAllowedApps.length} 个
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-border-subtle bg-elevated px-3 py-2.5">
+            <span>结束提示音</span>
+            <input
+              type="checkbox"
+              checked={settings.soundEnabled}
+              onChange={(e) => void updateSettings({ soundEnabled: e.target.checked })}
+              className="h-4 w-4"
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-border-subtle bg-elevated px-3 py-2.5">
+            <span>震动反馈</span>
+            <input
+              type="checkbox"
+              checked={settings.vibrateEnabled}
+              onChange={(e) => void updateSettings({ vibrateEnabled: e.target.checked })}
+              className="h-4 w-4"
+            />
+          </label>
+        </div>
+      </section>
+
+      <AutoUpdateCard
+        autoUpdateEnabled={updater.autoUpdateEnabled}
+        onToggleAutoUpdate={updater.toggleAutoUpdate}
+        checkingUpdate={updater.checkingUpdate}
+        latestRelease={updater.latestRelease}
+        onCheckUpdate={() => void updater.manualCheckUpdate()}
+        onOpenUpdaterPanel={() => void updater.openUpdaterPanel()}
+        onNotify={pushToast}
+      />
+
+      {/* 导入素材与本地备份 */}
+      <section className="wb-card space-y-4 p-5">
+        <div className="flex items-center justify-between text-sm font-bold text-txt">
+          <span>数据与备份</span>
+          <span className="text-xs font-medium text-txt-muted tabular-nums">
+            版本 v{APP_VERSION}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
+          <div className="rounded-xl bg-elevated p-3">
+            <div className="text-txt-muted">结构数据</div>
+            <div className="mt-1 font-bold text-txt tabular-nums">
+              {formatBytes(storageStats.dataBytesEstimate)}
+            </div>
+          </div>
+          <div className="rounded-xl bg-elevated p-3">
+            <div className="text-txt-muted">媒体素材</div>
+            <div className="mt-1 font-bold text-txt tabular-nums">
+              {formatBytes(storageStats.mediaBytes)}
+            </div>
+          </div>
+          <div className="rounded-xl bg-elevated p-3">
+            <div className="text-txt-muted">笔记数量</div>
+            <div className="mt-1 font-bold text-txt tabular-nums">{storageStats.noteCount} 篇</div>
+          </div>
+          <div className="rounded-xl bg-elevated p-3">
+            <div className="text-txt-muted">专注记录</div>
+            <div className="mt-1 font-bold text-txt tabular-nums">{storageStats.sessionCount} 次</div>
+          </div>
+        </div>
+
+        {mediaBlobs.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="text-xs font-semibold text-txt-secondary">已导入素材</div>
+            {mediaBlobs.map((m) => (
+              <div
+                key={m.id}
+                className="flex items-center justify-between rounded-xl bg-elevated px-3 py-2 text-xs"
+              >
+                <span className="truncate text-txt">
+                  {m.name} · {formatBytes(m.sizeBytes)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void deleteMediaBlob(m.id)}
+                  aria-label={`删除${m.name}`}
+                  className="text-rose-500 p-1"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => downloadBackupJson(getRawSnapshot())}
+            className="wb-btn wb-btn-primary h-10 px-4 text-xs"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            <span>导出备份</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isForceLockActive}
+            onClick={() => importRef.current?.click()}
+            className="wb-btn wb-btn-outline h-10 px-4 text-xs"
+          >
+            <Upload className="h-4 w-4" aria-hidden="true" />
+            <span>{isForceLockActive ? '锁机中禁止导入' : '导入恢复'}</span>
+          </button>
+          <input
+            ref={importRef}
+            type="file"
+            accept="application/json"
+            className="hidden"
+            onChange={(e) => {
+              void handleImport(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+
+          {confirmReset ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmReset(false);
+                  void resetDemoData();
+                }}
+                className="wb-btn h-10 bg-rose-600 px-3 text-xs text-white"
+              >
+                确认重置
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmReset(false)}
+                className="wb-btn wb-btn-outline h-10 px-3 text-xs"
+              >
+                取消
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={isForceLockActive}
+              onClick={() => setConfirmReset(true)}
+              className="wb-btn wb-btn-outline h-10 px-4 text-xs text-rose-600 dark:text-rose-400"
+            >
+              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              <span>重置示范数据</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      <PinLockModal
+        open={pinOpen}
+        mode="setup"
+        onClose={() => setPinOpen(false)}
+        onSuccess={(pin) => {
+          setPinOpen(false);
+          void updateSettings({ focusLockPin: pin, focusLockPinMode: 'custom' });
+          pushToast('锁屏密码已更新', 'success');
+        }}
+      />
+      <LockMottoModal
+        open={mottoOpen}
+        value={settings.focusLockMotto || DEFAULT_LOCK_MOTTO}
+        onClose={() => setMottoOpen(false)}
+        onSave={(motto) => updateSettings({ focusLockMotto: motto })}
+      />
+      <AllowedAppsModal
+        open={appsOpen}
+        selected={settings.focusAllowedApps}
+        usageStatsGranted={perms.usageStatsGranted}
+        accessibilityGranted={perms.accessibilityGranted}
+        onRequestUsageAccess={requestUsageAccess}
+        onClose={() => setAppsOpen(false)}
+        onSave={(apps) => updateSettings({ focusAllowedApps: apps })}
+      />
+    </div>
+  );
+}

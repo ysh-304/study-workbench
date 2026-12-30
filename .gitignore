@@ -1,0 +1,15 @@
+node_modules/
+dist/
+app/node_modules/
+app/dist/
+app/android/keystore/
+app/android/.gradle/
+app/android/app/build/
+app/android/build/
+app/android/local.properties
+*.apk
+*.jks
+*.keystore
+keystore.properties
+.DS_Store
+Thumbs.db

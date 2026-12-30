@@ -1,0 +1,7 @@
+export const APP_VERSION = '0.1.0';
+export const APP_VERSION_CODE = 1;
+export const APP_NAME = '学习工作台';
+export const GITHUB_OWNER = 'ysh-304';
+export const GITHUB_REPO = 'study-workbench';
+export const GITHUB_REPO_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`;
+export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;

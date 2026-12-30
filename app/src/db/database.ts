@@ -1,0 +1,283 @@
+import type {
+  ActiveFocusState,
+  AppSettings,
+  BackupPayload,
+  CheckinRecord,
+  FocusSession,
+  MediaBlobRecord,
+  NoteItem,
+  StorageStats,
+  StudyTask,
+  Subject,
+} from '../types/models';
+import { createDefaultSettings, createSeedData } from './defaults';
+
+const DB_NAME = 'study_workbench_db';
+const DB_VERSION = 1;
+
+const STORES = {
+  settings: 'settings',
+  subjects: 'subjects',
+  tasks: 'tasks',
+  sessions: 'sessions',
+  checkins: 'checkins',
+  notes: 'notes',
+  mediaBlobs: 'mediaBlobs',
+  activeFocus: 'activeFocus',
+} as const;
+
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+function openDatabase(): Promise<IDBDatabase> {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORES.settings)) {
+        db.createObjectStore(STORES.settings, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.subjects)) {
+        db.createObjectStore(STORES.subjects, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.tasks)) {
+        db.createObjectStore(STORES.tasks, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.sessions)) {
+        db.createObjectStore(STORES.sessions, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.checkins)) {
+        db.createObjectStore(STORES.checkins, { keyPath: 'dateKey' });
+      }
+      if (!db.objectStoreNames.contains(STORES.notes)) {
+        db.createObjectStore(STORES.notes, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.mediaBlobs)) {
+        db.createObjectStore(STORES.mediaBlobs, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.activeFocus)) {
+        db.createObjectStore(STORES.activeFocus, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error ?? new Error('打开本地数据库失败'));
+    };
+  });
+  return dbPromise;
+}
+
+function reqToPromise<T>(req: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('数据库读写失败'));
+  });
+}
+
+function txDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('数据库事务失败'));
+    tx.onabort = () => reject(tx.error ?? new Error('数据库事务已中止'));
+  });
+}
+
+async function getAll<T>(storeName: string): Promise<T[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(storeName, 'readonly');
+  const rows = await reqToPromise<T[]>(tx.objectStore(storeName).getAll());
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function getByKey<T>(storeName: string, key: IDBValidKey): Promise<T | null> {
+  const db = await openDatabase();
+  const tx = db.transaction(storeName, 'readonly');
+  const row = await reqToPromise<T | undefined>(tx.objectStore(storeName).get(key));
+  return row ?? null;
+}
+
+async function putRow<T>(storeName: string, row: T): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(storeName, 'readwrite');
+  tx.objectStore(storeName).put(row);
+  await txDone(tx);
+}
+
+async function deleteByKey(storeName: string, key: IDBValidKey): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(storeName, 'readwrite');
+  tx.objectStore(storeName).delete(key);
+  await txDone(tx);
+}
+
+export interface LoadedWorkbenchData {
+  settings: AppSettings;
+  subjects: Subject[];
+  tasks: StudyTask[];
+  sessions: FocusSession[];
+  checkins: CheckinRecord[];
+  notes: NoteItem[];
+  mediaBlobs: MediaBlobRecord[];
+  activeFocus: ActiveFocusState | null;
+}
+
+export async function loadWorkbenchData(): Promise<LoadedWorkbenchData> {
+  let settings = await getByKey<AppSettings>(STORES.settings, 'singleton');
+  if (!settings) {
+    const seed = createSeedData();
+    const db = await openDatabase();
+    const tx = db.transaction(
+      [STORES.settings, STORES.subjects, STORES.tasks, STORES.notes, STORES.checkins, STORES.sessions],
+      'readwrite',
+    );
+    tx.objectStore(STORES.settings).put(seed.settings);
+    for (const s of seed.subjects) tx.objectStore(STORES.subjects).put(s);
+    for (const t of seed.tasks) tx.objectStore(STORES.tasks).put(t);
+    for (const n of seed.notes) tx.objectStore(STORES.notes).put(n);
+    for (const c of seed.checkins) tx.objectStore(STORES.checkins).put(c);
+    for (const ss of seed.sessions) tx.objectStore(STORES.sessions).put(ss);
+    await txDone(tx);
+    settings = seed.settings;
+  }
+
+  const [subjects, tasks, sessions, checkins, notes, mediaBlobs, activeFocus] = await Promise.all([
+    getAll<Subject>(STORES.subjects),
+    getAll<StudyTask>(STORES.tasks),
+    getAll<FocusSession>(STORES.sessions),
+    getAll<CheckinRecord>(STORES.checkins),
+    getAll<NoteItem>(STORES.notes),
+    getAll<MediaBlobRecord>(STORES.mediaBlobs),
+    getByKey<ActiveFocusState>(STORES.activeFocus, 'active'),
+  ]);
+
+  const mergedSettings: AppSettings = {
+    ...createDefaultSettings(),
+    ...settings,
+    dashboard: {
+      ...createDefaultSettings().dashboard,
+      ...(settings.dashboard ?? {}),
+    },
+    focusScreen: {
+      ...createDefaultSettings().focusScreen,
+      ...(settings.focusScreen ?? {}),
+    },
+  };
+
+  return {
+    settings: mergedSettings,
+    subjects: subjects.sort((a, b) => a.sortOrder - b.sortOrder),
+    tasks: tasks.sort((a, b) => a.sortOrder - b.sortOrder || b.updatedAt - a.updatedAt),
+    sessions: sessions.sort((a, b) => b.startedAt - a.startedAt),
+    checkins: checkins.sort((a, b) => b.dateKey.localeCompare(a.dateKey)),
+    notes: notes.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt),
+    mediaBlobs: mediaBlobs.sort((a, b) => b.createdAt - a.createdAt),
+    activeFocus,
+  };
+}
+
+export const dbSaveSettings = (settings: AppSettings) => putRow(STORES.settings, settings);
+export const dbSaveSubject = (subject: Subject) => putRow(STORES.subjects, subject);
+export const dbDeleteSubject = (id: string) => deleteByKey(STORES.subjects, id);
+export const dbSaveTask = (task: StudyTask) => putRow(STORES.tasks, task);
+export const dbDeleteTask = (id: string) => deleteByKey(STORES.tasks, id);
+export const dbSaveSession = (session: FocusSession) => putRow(STORES.sessions, session);
+export const dbDeleteSession = (id: string) => deleteByKey(STORES.sessions, id);
+export const dbSaveCheckin = (record: CheckinRecord) => putRow(STORES.checkins, record);
+export const dbSaveNote = (note: NoteItem) => putRow(STORES.notes, note);
+export const dbDeleteNote = (id: string) => deleteByKey(STORES.notes, id);
+export const dbSaveMediaBlob = (record: MediaBlobRecord) => putRow(STORES.mediaBlobs, record);
+export const dbDeleteMediaBlob = (id: string) => deleteByKey(STORES.mediaBlobs, id);
+export const dbSaveActiveFocus = (state: ActiveFocusState) => putRow(STORES.activeFocus, state);
+export const dbClearActiveFocus = () => deleteByKey(STORES.activeFocus, 'active');
+
+export async function dbDeleteSubjectAndMigrate(subjectId: string, fallbackId = 'other'): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction([STORES.subjects, STORES.tasks, STORES.sessions], 'readwrite');
+  const taskStore = tx.objectStore(STORES.tasks);
+  const sessStore = tx.objectStore(STORES.sessions);
+
+  const [tasks, sessions] = await Promise.all([
+    reqToPromise<StudyTask[]>(taskStore.getAll()),
+    reqToPromise<FocusSession[]>(sessStore.getAll()),
+  ]);
+
+  for (const t of tasks) {
+    if (t.subjectId === subjectId) {
+      taskStore.put({ ...t, subjectId: fallbackId, updatedAt: Date.now() });
+    }
+  }
+  for (const s of sessions) {
+    if (s.subjectId === subjectId) {
+      sessStore.put({ ...s, subjectId: fallbackId });
+    }
+  }
+  tx.objectStore(STORES.subjects).delete(subjectId);
+  await txDone(tx);
+}
+
+export async function dbReplaceFromBackup(payload: BackupPayload): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(
+    [STORES.settings, STORES.subjects, STORES.tasks, STORES.sessions, STORES.checkins, STORES.notes],
+    'readwrite',
+  );
+  tx.objectStore(STORES.settings).clear();
+  tx.objectStore(STORES.subjects).clear();
+  tx.objectStore(STORES.tasks).clear();
+  tx.objectStore(STORES.sessions).clear();
+  tx.objectStore(STORES.checkins).clear();
+  tx.objectStore(STORES.notes).clear();
+
+  tx.objectStore(STORES.settings).put(payload.data.settings);
+  for (const item of payload.data.subjects) tx.objectStore(STORES.subjects).put(item);
+  for (const item of payload.data.tasks) tx.objectStore(STORES.tasks).put(item);
+  for (const item of payload.data.sessions) tx.objectStore(STORES.sessions).put(item);
+  for (const item of payload.data.checkins) tx.objectStore(STORES.checkins).put(item);
+  for (const item of payload.data.notes) tx.objectStore(STORES.notes).put(item);
+  await txDone(tx);
+}
+
+export async function dbResetToSeed(): Promise<LoadedWorkbenchData> {
+  const seed = createSeedData();
+  const db = await openDatabase();
+  const tx = db.transaction(
+    [STORES.settings, STORES.subjects, STORES.tasks, STORES.sessions, STORES.checkins, STORES.notes, STORES.activeFocus],
+    'readwrite',
+  );
+  Object.values(STORES).forEach((name) => {
+    if (name !== STORES.mediaBlobs) {
+      tx.objectStore(name).clear();
+    }
+  });
+  tx.objectStore(STORES.settings).put(seed.settings);
+  for (const s of seed.subjects) tx.objectStore(STORES.subjects).put(s);
+  for (const t of seed.tasks) tx.objectStore(STORES.tasks).put(t);
+  for (const n of seed.notes) tx.objectStore(STORES.notes).put(n);
+  for (const c of seed.checkins) tx.objectStore(STORES.checkins).put(c);
+  for (const ss of seed.sessions) tx.objectStore(STORES.sessions).put(ss);
+  await txDone(tx);
+  return loadWorkbenchData();
+}
+
+export function estimateStorageStats(data: LoadedWorkbenchData): StorageStats {
+  const encoder = new TextEncoder();
+  const dataJson = JSON.stringify({
+    settings: data.settings,
+    subjects: data.subjects,
+    tasks: data.tasks,
+    sessions: data.sessions,
+    checkins: data.checkins,
+    notes: data.notes,
+  });
+  const mediaBytes = data.mediaBlobs.reduce((sum, item) => sum + item.sizeBytes, 0);
+  return {
+    dataBytesEstimate: encoder.encode(dataJson).byteLength,
+    mediaBytes,
+    mediaCount: data.mediaBlobs.length,
+    taskCount: data.tasks.length,
+    noteCount: data.notes.length,
+    sessionCount: data.sessions.length,
+    checkinCount: data.checkins.length,
+  };
+}
