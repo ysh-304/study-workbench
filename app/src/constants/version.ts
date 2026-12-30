@@ -1,5 +1,5 @@
-export const APP_VERSION = '0.2.0';
-export const APP_VERSION_CODE = 2;
+export const APP_VERSION = '0.3.0';
+export const APP_VERSION_CODE = 3;
 export const APP_NAME = '学习工作台';
 export const GITHUB_OWNER = 'ysh-304';
 export const GITHUB_REPO = 'study-workbench';

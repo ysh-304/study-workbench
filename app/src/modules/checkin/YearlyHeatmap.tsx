@@ -7,6 +7,7 @@ interface YearlyHeatmapProps {
   checkins: CheckinRecord[];
   weeks?: number;
   compact?: boolean;
+  showMonthLabels?: boolean;
 }
 
 const LEVEL_COLORS = [
@@ -22,6 +23,7 @@ export function YearlyHeatmap({
   checkins,
   weeks = 26,
   compact = false,
+  showMonthLabels = true,
 }: YearlyHeatmapProps) {
   const todayKey = getLocalDateKey();
   const matrix = useMemo(
@@ -39,6 +41,22 @@ export function YearlyHeatmap({
     });
     return () => window.cancelAnimationFrame(raf);
   }, [weeks]);
+
+  const monthLabels = useMemo(() => {
+    const labels: Array<string | null> = [];
+    let prevMonth = '';
+    for (let w = 0; w < matrix.length; w++) {
+      const firstKey = matrix[w]?.[0]?.dateKey ?? '';
+      const month = firstKey.slice(5, 7);
+      if (month && month !== prevMonth && w < matrix.length - 1) {
+        labels.push(`${Number(month)}月`);
+        prevMonth = month;
+      } else {
+        labels.push(null);
+      }
+    }
+    return labels;
+  }, [matrix]);
 
   const selectedCell = useMemo(() => {
     for (const col of matrix) {
@@ -58,11 +76,16 @@ export function YearlyHeatmap({
         role="region"
         aria-label="学习活跃热力图"
         tabIndex={0}
-        className="wb-scroller overflow-x-auto pb-1"
+        className="wb-scroller overflow-x-auto p-1 -m-1"
       >
         <div className="inline-flex gap-1">
           {matrix.map((col, wIdx) => (
             <div key={wIdx} className="flex flex-col gap-1">
+              {showMonthLabels && (
+                <div className="h-4 overflow-visible whitespace-nowrap text-[11px] font-medium leading-4 text-txt-muted">
+                  {monthLabels[wIdx] ?? ''}
+                </div>
+              )}
               {col.map((cell) => {
                 const isSelected = cell.dateKey === selectedCell?.dateKey;
                 return (
@@ -72,7 +95,7 @@ export function YearlyHeatmap({
                     onClick={() => setSelectedKey(cell.dateKey)}
                     aria-label={`${cell.dateKey} 专注 ${cell.minutes} 分钟`}
                     title={`${cell.dateKey} · ${cell.minutes} 分钟`}
-                    className={`${cellSize} rounded-[3px] transition hover:scale-110 ${
+                    className={`${cellSize} rounded-[3.5px] transition hover:scale-110 ${
                       isSelected ? 'ring-2 ring-accent ring-offset-1 ring-offset-card' : ''
                     }`}
                     style={{ backgroundColor: LEVEL_COLORS[cell.level] }}
@@ -95,7 +118,7 @@ export function YearlyHeatmap({
           {LEVEL_COLORS.map((c, idx) => (
             <span
               key={idx}
-              className="h-2.5 w-2.5 rounded-[2px]"
+              className="h-2.5 w-2.5 rounded-[2.5px]"
               style={{ backgroundColor: c }}
             />
           ))}

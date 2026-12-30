@@ -20,16 +20,17 @@ export interface WorkbenchModuleDescriptor {
   label: string;
   shortLabel: string;
   icon: LucideIcon;
+  iconColorClass?: string;
   toggleable?: boolean;
 }
 
 export const WORKBENCH_MODULES: WorkbenchModuleDescriptor[] = [
-  { id: 'dashboard', label: '工作台首页', shortLabel: '首页', icon: Home },
-  { id: 'focus', label: '沉浸自习室', shortLabel: '自习室', icon: Timer, toggleable: true },
-  { id: 'todos', label: '待办与科目', shortLabel: '待办', icon: CheckSquare, toggleable: true },
-  { id: 'notes', label: '知识笔记', shortLabel: '笔记', icon: FileText, toggleable: true },
-  { id: 'checkin', label: '打卡热力图', shortLabel: '打卡', icon: CalendarCheck, toggleable: true },
-  { id: 'settings', label: '设置与定制', shortLabel: '设置', icon: Settings },
+  { id: 'dashboard', label: '工作台首页', shortLabel: '首页', icon: Home, iconColorClass: 'text-blue-600 dark:text-blue-400' },
+  { id: 'focus', label: '沉浸自习室', shortLabel: '自习室', icon: Timer, iconColorClass: 'text-amber-500 dark:text-amber-400', toggleable: true },
+  { id: 'todos', label: '待办与科目', shortLabel: '待办', icon: CheckSquare, iconColorClass: 'text-emerald-500 dark:text-emerald-400', toggleable: true },
+  { id: 'notes', label: '知识笔记', shortLabel: '笔记', icon: FileText, iconColorClass: 'text-violet-500 dark:text-violet-400', toggleable: true },
+  { id: 'checkin', label: '打卡热力图', shortLabel: '打卡', icon: CalendarCheck, iconColorClass: 'text-rose-500 dark:text-rose-400', toggleable: true },
+  { id: 'settings', label: '设置与定制', shortLabel: '设置', icon: Settings, iconColorClass: 'text-slate-500 dark:text-slate-400' },
 ];
 
 export const TOGGLEABLE_MODULE_IDS: BuiltinToggleableModuleId[] = [

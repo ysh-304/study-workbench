@@ -66,6 +66,7 @@ interface WorkbenchContextValue {
   activeModule: ModuleId;
   isImmersive: boolean;
   sidebarCollapsed: boolean;
+  dashboardEditMode: boolean;
   commandPaletteOpen: boolean;
   pendingFocusTaskId: string | null;
   selectedNoteId: string | null;
@@ -73,6 +74,7 @@ interface WorkbenchContextValue {
   setActiveModule: (moduleId: ModuleId) => void;
   setIsImmersive: (immersive: boolean) => void;
   toggleSidebarCollapsed: () => void;
+  setDashboardEditMode: (edit: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setSelectedNoteId: (id: string | null) => void;
   clearPendingFocusTask: () => void;
@@ -119,6 +121,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => typeof window !== 'undefined' && window.innerWidth >= 768 && window.innerWidth < 1024,
   );
+  const [dashboardEditMode, setDashboardEditMode] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [pendingFocusTaskId, setPendingFocusTaskId] = useState<string | null>(null);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
@@ -226,6 +229,9 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setActiveModuleState(moduleId);
     if (moduleId !== 'focus') {
       setIsImmersive(false);
+    }
+    if (moduleId !== 'dashboard') {
+      setDashboardEditMode(false);
     }
   }, []);
 
@@ -476,6 +482,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     activeModule,
     isImmersive,
     sidebarCollapsed,
+    dashboardEditMode,
     commandPaletteOpen,
     pendingFocusTaskId,
     selectedNoteId,
@@ -483,6 +490,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setActiveModule,
     setIsImmersive,
     toggleSidebarCollapsed: useCallback(() => setSidebarCollapsed((v) => !v), []),
+    setDashboardEditMode,
     setCommandPaletteOpen,
     setSelectedNoteId,
     clearPendingFocusTask: useCallback(() => setPendingFocusTaskId(null), []),

@@ -113,3 +113,60 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+export interface WeekDaySlot {
+  label: string;
+  dateKey: string;
+  isToday: boolean;
+}
+
+const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
+
+export function getCurrentWeekDays(todayKey: string): WeekDaySlot[] {
+  const [y, m, d] = todayKey.split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  const day = dt.getDay(); // 0 = Sun, 1 = Mon, ...
+  const offsetFromMonday = (day + 6) % 7;
+  const mondayKey = addDaysToKey(todayKey, -offsetFromMonday);
+
+  return WEEKDAY_LABELS.map((label, idx) => {
+    const dateKey = addDaysToKey(mondayKey, idx);
+    return {
+      label,
+      dateKey,
+      isToday: dateKey === todayKey,
+    };
+  });
+}
+
+export function computeFocusComparison(sessions: FocusSession[], todayKey: string) {
+  const yesterdayKey = addDaysToKey(todayKey, -1);
+  const yearStartKey = addDaysToKey(todayKey, -364);
+
+  let todaySec = 0;
+  let yesterdaySec = 0;
+  let yearSec = 0;
+
+  for (const s of sessions) {
+    if (s.dateKey === todayKey) todaySec += s.effectiveDurationSec;
+    if (s.dateKey === yesterdayKey) yesterdaySec += s.effectiveDurationSec;
+    if (s.dateKey >= yearStartKey && s.dateKey <= todayKey) {
+      yearSec += s.effectiveDurationSec;
+    }
+  }
+
+  const todayMinutes = Math.round(todaySec / 60);
+  const yesterdayMinutes = Math.round(yesterdaySec / 60);
+  const totalYearHours = Math.round((yearSec / 3600) * 10) / 10;
+  const deltaPercent =
+    yesterdayMinutes > 0
+      ? Math.round(((todayMinutes - yesterdayMinutes) / yesterdayMinutes) * 100)
+      : null;
+
+  return {
+    todayMinutes,
+    yesterdayMinutes,
+    totalYearHours,
+    deltaPercent,
+  };
+}

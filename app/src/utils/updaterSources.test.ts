@@ -56,9 +56,9 @@ describe('updaterSources', () => {
 
   it('accepts only valid 64-hex apkSha256 and safe github.com external urls', () => {
     const valid = parseVersionJsonPayload({
-      version: '0.2.0',
+      version: '99.0.0',
       apkSha256: 'A'.repeat(64),
-      releasePageUrl: 'https://github.com/ysh-304/study-workbench/releases/tag/v0.2.0',
+      releasePageUrl: 'https://github.com/ysh-304/study-workbench/releases/tag/v99.0.0',
     })!;
     expect(valid.apkSha256).toBe('a'.repeat(64));
     expect(valid.hasUpdate).toBe(true);

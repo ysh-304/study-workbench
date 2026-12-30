@@ -6,6 +6,7 @@ import {
   LockKeyhole,
   Palette,
   Puzzle,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Upload,
@@ -28,7 +29,6 @@ import { PinLockModal } from '../../components/common/PinLockModal';
 import type { AppUpdaterController } from '../../hooks/useAppUpdater';
 import { AllowedAppsModal } from '../focus/AllowedAppsModal';
 import { LockMottoModal } from '../focus/LockMottoModal';
-import { AutoUpdateCard } from './AutoUpdateCard';
 
 export function SettingsView({ updater }: { updater: AppUpdaterController }) {
   const {
@@ -288,23 +288,42 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
         </div>
       </section>
 
-      <AutoUpdateCard
-        autoUpdateEnabled={updater.autoUpdateEnabled}
-        onToggleAutoUpdate={updater.toggleAutoUpdate}
-        checkingUpdate={updater.checkingUpdate}
-        latestRelease={updater.latestRelease}
-        onCheckUpdate={() => void updater.manualCheckUpdate()}
-        onOpenUpdaterPanel={() => void updater.openUpdaterPanel()}
-        onNotify={pushToast}
-      />
-
       {/* 导入素材与本地备份 */}
       <section className="wb-card space-y-4 p-5">
-        <div className="flex items-center justify-between text-sm font-bold text-txt">
-          <span>数据与备份</span>
-          <span className="text-xs font-medium text-txt-muted tabular-nums">
-            版本 v{APP_VERSION}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-txt">
+          <div className="flex items-center gap-2">
+            <span>数据与备份</span>
+            <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent tabular-nums">
+              v{APP_VERSION}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={updater.checkingUpdate}
+            onClick={() => {
+              if (updater.latestRelease?.hasUpdate) {
+                updater.setUpdateModalOpen(true);
+              } else {
+                void updater.manualCheckUpdate();
+              }
+            }}
+            className="wb-btn wb-btn-outline h-8 px-3 text-xs font-semibold"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${updater.checkingUpdate ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>
+              {updater.checkingUpdate
+                ? '检查中…'
+                : updater.latestRelease?.hasUpdate
+                  ? `发现新版本 v${updater.latestRelease.version}`
+                  : '检查更新'}
+            </span>
+            {updater.latestRelease?.hasUpdate && !updater.checkingUpdate && (
+              <span className="h-2 w-2 rounded-full bg-rose-500" aria-hidden="true" />
+            )}
+          </button>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
