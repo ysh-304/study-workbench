@@ -15,7 +15,7 @@ import {
   dbDeleteSubjectAndMigrate,
   dbDeleteTask,
   dbReplaceFromBackup,
-  dbResetToSeed,
+  dbClearWorkbenchData,
   dbSaveCheckin,
   dbSaveMediaBlob,
   dbSaveNote,
@@ -94,7 +94,7 @@ interface WorkbenchContextValue {
   deleteMediaBlob: (id: string) => Promise<void>;
   getRawSnapshot: () => LoadedWorkbenchData;
   restoreFromBackup: (payload: BackupPayload) => Promise<void>;
-  resetDemoData: () => Promise<void>;
+  clearAllData: () => Promise<void>;
 }
 
 const WorkbenchContext = createContext<WorkbenchContextValue | null>(null);
@@ -421,8 +421,8 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     pushToast('备份已校验并恢复完成', 'success');
   }, [pushToast]);
 
-  const resetDemoData = useCallback(async () => {
-    const loaded = await dbResetToSeed();
+  const clearAllData = useCallback(async () => {
+    const loaded = await dbClearWorkbenchData();
     setSettings(loaded.settings);
     setSubjects(loaded.subjects);
     setTasks(loaded.tasks);
@@ -430,7 +430,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setCheckins(loaded.checkins);
     setNotes(loaded.notes);
     setSelectedNoteId(loaded.notes[0]?.id ?? null);
-    pushToast('已恢复初始示范数据', 'success');
+    pushToast('已清空全部学习数据并恢复默认设置', 'success');
   }, [pushToast]);
 
   const startFocusForTask = useCallback((taskId: string) => {
@@ -504,7 +504,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     deleteMediaBlob,
     getRawSnapshot,
     restoreFromBackup,
-    resetDemoData,
+    clearAllData,
   };
 
   return <WorkbenchContext.Provider value={value}>{children}</WorkbenchContext.Provider>;

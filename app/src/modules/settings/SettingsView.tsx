@@ -39,7 +39,7 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
     deleteMediaBlob,
     getRawSnapshot,
     restoreFromBackup,
-    resetDemoData,
+    clearAllData,
     pushToast,
   } = useWorkbench();
 
@@ -390,11 +390,11 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
                 type="button"
                 onClick={() => {
                   setConfirmReset(false);
-                  void resetDemoData();
+                  void clearAllData();
                 }}
                 className="wb-btn h-10 bg-rose-600 px-3 text-xs text-white"
               >
-                确认重置
+                确认清空
               </button>
               <button
                 type="button"
@@ -412,7 +412,7 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
               className="wb-btn wb-btn-outline h-10 px-4 text-xs text-rose-600 dark:text-rose-400"
             >
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              <span>重置示范数据</span>
+              <span>清空全部数据</span>
             </button>
           )}
         </div>

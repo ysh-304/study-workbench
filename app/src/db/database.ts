@@ -10,7 +10,12 @@ import type {
   StudyTask,
   Subject,
 } from '../types/models';
-import { createDefaultSettings, createSeedData } from './defaults';
+import {
+  CURRENT_SCHEMA_VERSION,
+  createDefaultSettings,
+  createEmptyWorkbenchData,
+  findLegacySeedKeysToDelete,
+} from './defaults';
 
 const DB_NAME = 'study_workbench_db';
 const DB_VERSION = 1;
@@ -125,23 +130,16 @@ export interface LoadedWorkbenchData {
 export async function loadWorkbenchData(): Promise<LoadedWorkbenchData> {
   let settings = await getByKey<AppSettings>(STORES.settings, 'singleton');
   if (!settings) {
-    const seed = createSeedData();
+    const initial = createEmptyWorkbenchData();
     const db = await openDatabase();
-    const tx = db.transaction(
-      [STORES.settings, STORES.subjects, STORES.tasks, STORES.notes, STORES.checkins, STORES.sessions],
-      'readwrite',
-    );
-    tx.objectStore(STORES.settings).put(seed.settings);
-    for (const s of seed.subjects) tx.objectStore(STORES.subjects).put(s);
-    for (const t of seed.tasks) tx.objectStore(STORES.tasks).put(t);
-    for (const n of seed.notes) tx.objectStore(STORES.notes).put(n);
-    for (const c of seed.checkins) tx.objectStore(STORES.checkins).put(c);
-    for (const ss of seed.sessions) tx.objectStore(STORES.sessions).put(ss);
+    const tx = db.transaction([STORES.settings, STORES.subjects], 'readwrite');
+    tx.objectStore(STORES.settings).put(initial.settings);
+    for (const s of initial.subjects) tx.objectStore(STORES.subjects).put(s);
     await txDone(tx);
-    settings = seed.settings;
+    settings = initial.settings;
   }
 
-  const [subjects, tasks, sessions, checkins, notes, mediaBlobs, activeFocus] = await Promise.all([
+  let [subjects, tasks, sessions, checkins, notes, mediaBlobs, activeFocus] = await Promise.all([
     getAll<Subject>(STORES.subjects),
     getAll<StudyTask>(STORES.tasks),
     getAll<FocusSession>(STORES.sessions),
@@ -150,6 +148,36 @@ export async function loadWorkbenchData(): Promise<LoadedWorkbenchData> {
     getAll<MediaBlobRecord>(STORES.mediaBlobs),
     getByKey<ActiveFocusState>(STORES.activeFocus, 'active'),
   ]);
+
+  if ((settings.schemaVersion ?? 1) < CURRENT_SCHEMA_VERSION) {
+    const toDelete = findLegacySeedKeysToDelete({ tasks, notes, sessions, checkins });
+    const migratedSettings: AppSettings = {
+      ...settings,
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      updatedAt: Date.now(),
+    };
+    const db = await openDatabase();
+    const tx = db.transaction(
+      [STORES.settings, STORES.tasks, STORES.notes, STORES.sessions, STORES.checkins],
+      'readwrite',
+    );
+    tx.objectStore(STORES.settings).put(migratedSettings);
+    for (const id of toDelete.taskIds) tx.objectStore(STORES.tasks).delete(id);
+    for (const id of toDelete.noteIds) tx.objectStore(STORES.notes).delete(id);
+    for (const id of toDelete.sessionIds) tx.objectStore(STORES.sessions).delete(id);
+    for (const dateKey of toDelete.checkinDateKeys) tx.objectStore(STORES.checkins).delete(dateKey);
+    await txDone(tx);
+
+    const delTasks = new Set(toDelete.taskIds);
+    const delNotes = new Set(toDelete.noteIds);
+    const delSessions = new Set(toDelete.sessionIds);
+    const delCheckins = new Set(toDelete.checkinDateKeys);
+    settings = migratedSettings;
+    tasks = tasks.filter((t) => !delTasks.has(t.id));
+    notes = notes.filter((n) => !delNotes.has(n.id));
+    sessions = sessions.filter((s) => !delSessions.has(s.id));
+    checkins = checkins.filter((c) => !delCheckins.has(c.dateKey));
+  }
 
   const mergedSettings: AppSettings = {
     ...createDefaultSettings(),
@@ -238,8 +266,8 @@ export async function dbReplaceFromBackup(payload: BackupPayload): Promise<void>
   await txDone(tx);
 }
 
-export async function dbResetToSeed(): Promise<LoadedWorkbenchData> {
-  const seed = createSeedData();
+export async function dbClearWorkbenchData(): Promise<LoadedWorkbenchData> {
+  const initial = createEmptyWorkbenchData();
   const db = await openDatabase();
   const tx = db.transaction(
     [STORES.settings, STORES.subjects, STORES.tasks, STORES.sessions, STORES.checkins, STORES.notes, STORES.activeFocus],
@@ -250,12 +278,8 @@ export async function dbResetToSeed(): Promise<LoadedWorkbenchData> {
       tx.objectStore(name).clear();
     }
   });
-  tx.objectStore(STORES.settings).put(seed.settings);
-  for (const s of seed.subjects) tx.objectStore(STORES.subjects).put(s);
-  for (const t of seed.tasks) tx.objectStore(STORES.tasks).put(t);
-  for (const n of seed.notes) tx.objectStore(STORES.notes).put(n);
-  for (const c of seed.checkins) tx.objectStore(STORES.checkins).put(c);
-  for (const ss of seed.sessions) tx.objectStore(STORES.sessions).put(ss);
+  tx.objectStore(STORES.settings).put(initial.settings);
+  for (const s of initial.subjects) tx.objectStore(STORES.subjects).put(s);
   await txDone(tx);
   return loadWorkbenchData();
 }

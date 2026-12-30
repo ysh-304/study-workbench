@@ -440,7 +440,7 @@ export function DashboardView() {
             },
             {
               label: '专注守约率',
-              value: `${focusStats.completionRate}%`,
+              value: focusStats.totalCount === 0 ? '—' : `${focusStats.completionRate}%`,
               icon: ShieldCheck,
             },
           ].map((kpi) => {

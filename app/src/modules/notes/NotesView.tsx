@@ -163,7 +163,9 @@ export function NotesView() {
 
         <div className="wb-scroller max-h-[62dvh] space-y-1.5 overflow-y-auto">
           {filteredNotes.length === 0 ? (
-            <div className="py-8 text-center text-xs text-txt-muted">无匹配笔记</div>
+            <div className="py-8 text-center text-xs text-txt-muted">
+              {query.trim() ? '无匹配笔记' : '暂无笔记，点右上角 + 新建'}
+            </div>
           ) : (
             filteredNotes.map((note) => {
               const active = note.id === selectedNote?.id;
@@ -205,7 +207,17 @@ export function NotesView() {
         }`}
       >
         {!selectedNote ? (
-          <div className="py-20 text-center text-sm text-txt-muted">选择或新建一篇笔记</div>
+          <div className="flex flex-col items-center justify-center gap-3 py-20 text-center text-sm text-txt-muted">
+            <span>暂无笔记，点击下方按钮开始记录</span>
+            <button
+              type="button"
+              onClick={() => void handleCreateNote()}
+              className="wb-btn wb-btn-primary h-9 px-4 text-xs"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>新建笔记</span>
+            </button>
+          </div>
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle pb-3">
@@ -261,7 +273,7 @@ export function NotesView() {
                   { label: '加粗', icon: Bold, snip: '**重点**' },
                   { label: '清单', icon: CheckSquare, snip: '\n- [ ] 待完成事项\n' },
                   { label: '代码', icon: Code2, snip: '\n```text\n内容\n```\n' },
-                  { label: '双链', icon: Link2, snip: '[[本周学习计划]]' },
+                  { label: '双链', icon: Link2, snip: '[[笔记标题]]' },
                 ].map((tool) => {
                   const Icon = tool.icon;
                   return (
