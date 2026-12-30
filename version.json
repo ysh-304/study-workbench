@@ -1,8 +1,8 @@
 {
-    "version":  "0.4.0",
+    "version":  "0.4.1",
     "publishedAt":  "2026-12-31",
-    "notes":  "1. 新增全局动态壁纸中心（6款内置轻量微光壁纸、本地图片/视频导入、Android公共文件夹及PC Steam视频目录SAF扫描、Wallpaper Engine系统动态壁纸透传与一键联动）；2. 新增自适应浅/深色液态玻璃（Liquid Glass）视觉材质，支持背景压暗、模糊度、卡片透明度与省电去模糊实时调节；3. 沉浸自习室支持跟随全局壁纸或独立覆盖场景，并内置本地Range流服务保障动态视频循环播放与切后台自动暂停省电。",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.4.0/StudyWorkbench-v0.4.0.apk",
-    "apkSha256":  "12def7355ef2689c092161747486a3ed4a8ad47e681b5c788735d0185ca0f9cf",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.4.0"
+    "notes":  "1. 移除壁纸收藏功能，精简壁纸库分类为全部/内置/本地/文件夹/系统壁纸；2. 新增 Wallpaper Engine .mpkg/.pkg 容器零复制解析引擎（支持内置MP4视频、嵌套scene.pkg、TEXB内嵌视频/图片及preview动图封面），并扩展兼容更多视频/GIF/WebP/HEIC等壁纸格式、SAF目录扫描扩至3层；3. 全面统一内置/本地/文件夹与设置页的小方框预览网格，选中即可直观预览与一键切换主壁纸；修复弹窗宽度被未分层样式覆写为全屏的问题。",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.4.1/StudyWorkbench-v0.4.1.apk",
+    "apkSha256":  "2a97937b1c55b151cde0ce6c886b66da4cf45974833a8a7e1cf85050eeef8e11",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.4.1"
 }
