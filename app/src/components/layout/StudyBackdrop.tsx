@@ -3,6 +3,13 @@ import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { AlertTriangle, Loader2, X } from 'lucide-react';
 import { AmbientAudioEngine } from '../../core/ambientAudio';
+import {
+  probeMediaStreamRange,
+  probeWebViewCodecSupport,
+  recordLastVideoProbe,
+  type CodecSupportReport,
+  type StreamRangeProbeResult,
+} from '../../core/mediaProbe';
 import { FOLLOW_GLOBAL_SCENE_ID, resolveParticlePreset } from '../../core/scenes';
 import { describeVideoMediaError, resolveActiveBackdrop } from '../../core/wallpapers';
 import {
@@ -12,6 +19,7 @@ import {
   useTranscodeProgress,
 } from '../../context/WorkbenchContext';
 import { isNativeWallpaperSupported } from '../../native/wallpaperBridge';
+import type { TranscodeTargetFormat } from '../../types/models';
 import { AmbientParticles } from './AmbientParticles';
 
 interface VideoErrorState {
@@ -19,10 +27,13 @@ interface VideoErrorState {
   assetId: string;
   title: string;
   origin: 'native' | 'folder' | 'local-blob';
+  optimized: boolean;
   label: string;
   code: number;
   detail: string;
   canRepair: boolean;
+  codecs: CodecSupportReport;
+  streamProbe: StreamRangeProbeResult | null;
 }
 
 /** 独立订阅转码进度的轻量浮条，确保进度高频刷新不会触发 StudyBackdrop <video> 重渲染 */
@@ -87,6 +98,7 @@ export function StudyBackdrop() {
     selectGlobalWallpaper,
     updateFocusScreen,
     transcodeFolderWallpaper,
+    retranscodeNativeWallpaper,
   } = useThemeWallpaper();
   const isStudySurface = useStudySurface();
   const { pushToast } = useToastActions();
@@ -193,35 +205,82 @@ export function StudyBackdrop() {
     if (backdrop.kind !== 'video') return;
     if (dismissedUrlsRef.current.has(backdrop.url)) return;
     const errInfo = describeVideoMediaError(el.error?.code, el.error?.message);
+    const codecs = probeWebViewCodecSupport();
     const canRepair =
       isNativeWallpaperSupported() &&
-      backdrop.origin === 'folder' &&
-      !backdrop.optimized &&
-      errInfo.shouldAutoRepair;
+      (backdrop.origin === 'folder' || backdrop.origin === 'native');
 
+    const failedUrl = backdrop.url;
+    const failedTitle = backdrop.title;
     setVideoError({
-      url: backdrop.url,
+      url: failedUrl,
       assetId: backdrop.assetId,
-      title: backdrop.title,
+      title: failedTitle,
       origin: backdrop.origin,
+      optimized: backdrop.optimized,
       label: errInfo.label,
       code: errInfo.code,
       detail: errInfo.detail,
       canRepair,
+      codecs,
+      streamProbe: null,
+    });
+
+    recordLastVideoProbe({
+      title: failedTitle,
+      mediaErrorCode: errInfo.code,
+      mediaErrorLabel: errInfo.label,
+      codecs,
+      stream: null,
+    });
+
+    void probeMediaStreamRange(failedUrl).then((stream) => {
+      recordLastVideoProbe({
+        title: failedTitle,
+        mediaErrorCode: errInfo.code,
+        mediaErrorLabel: errInfo.label,
+        codecs,
+        stream,
+      });
+      setVideoError((prev) =>
+        prev && prev.url === failedUrl ? { ...prev, streamProbe: stream } : prev,
+      );
     });
   };
 
-  const handleManualRepair = () => {
+  const handleManualRepair = (targetFormat: TranscodeTargetFormat) => {
     if (!videoError) return;
     const target = videoError;
+    const force = targetFormat === 'webm' || target.optimized || target.origin === 'native';
     setVideoError(null);
-    pushToast(`正在启动独立进程修复「${target.title}」…`, 'info');
-    void transcodeFolderWallpaper(target.assetId).then((repaired) => {
+    pushToast(
+      targetFormat === 'webm'
+        ? `正在独立进程将「${target.title}」转为 WebM (VP8)…`
+        : force
+          ? `正在强制用 FFmpeg 重转「${target.title}」为 H.264 Main@4.0…`
+          : `正在启动独立进程修复「${target.title}」…`,
+      'info',
+    );
+    if (target.origin === 'native') {
+      void retranscodeNativeWallpaper(target.assetId, { force: true, targetFormat }).then(
+        (updated) => {
+          if (updated) {
+            pushToast(
+              `「${target.title}」已强制重转为 ${targetFormat.toUpperCase()} 并刷新`,
+              'success',
+            );
+          }
+        },
+      );
+      return;
+    }
+    void transcodeFolderWallpaper(target.assetId, { force, targetFormat }).then((repaired) => {
       if (repaired) {
+        const fmtTag = (repaired.format ?? targetFormat).toUpperCase();
         pushToast(
           repaired.cached
-            ? `已切换「${target.title}」至缓存优化版本`
-            : `「${target.title}」已完成转码修复并恢复播放`,
+            ? `已切换「${target.title}」至 ${fmtTag} 缓存版本`
+            : `「${target.title}」已完成 ${fmtTag} 转码修复并刷新`,
           'success',
         );
       }
@@ -352,20 +411,57 @@ export function StudyBackdrop() {
                   {videoError.label}
                 </span>
               </div>
+              <div className="rounded-lg bg-elevated/80 px-2 py-1.5 font-mono text-[10px] leading-snug text-txt-muted break-all">
+                {videoError.streamProbe ? (
+                  videoError.streamProbe.error ? (
+                    <span>流探测异常: {videoError.streamProbe.error}</span>
+                  ) : (
+                    <span>
+                      HTTP {videoError.streamProbe.status} · {videoError.streamProbe.contentType || '-'} ·{' '}
+                      {videoError.streamProbe.bytesReceived}B · {videoError.streamProbe.magicLabel}
+                      {videoError.streamProbe.headHex ? ` [${videoError.streamProbe.headHex.slice(0, 23)}]` : ''}
+                    </span>
+                  )
+                ) : (
+                  <span>正在探测视频流响应与魔数…</span>
+                )}
+                <div className="mt-0.5">
+                  解码能力: H.264={videoError.codecs.h264Main}/{videoError.codecs.h264Baseline} · VP8={videoError.codecs.webmVp8}
+                </div>
+              </div>
               <div className="text-[11px] text-txt-muted">
-                已停止自动转码以防止异常闪退。请选择后续操作：
+                已停止自动转码以防止闪退。完整报告可在「设置 → 查看异常诊断」复制。
               </div>
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
             {videoError.canRepair && (
-              <button
-                type="button"
-                onClick={handleManualRepair}
-                className="wb-btn wb-btn-primary h-8 px-3 text-xs"
-              >
-                转码修复
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleManualRepair('mp4')}
+                  className={`wb-btn h-8 px-3 text-xs ${
+                    videoError.codecs.recommendedFormat === 'webm'
+                      ? 'wb-btn-outline'
+                      : 'wb-btn-primary'
+                  }`}
+                >
+                  {videoError.optimized || videoError.origin === 'native'
+                    ? '强制 FFmpeg 重转'
+                    : '转码修复'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleManualRepair('webm')}
+                  className={`wb-btn h-8 px-3 text-xs ${
+                    videoError.codecs.recommendedFormat === 'webm'
+                      ? 'wb-btn-primary'
+                      : 'wb-btn-outline'
+                  }`}
+                >
+                  转为 WebM
+                </button>
+              </>
             )}
             <button
               type="button"

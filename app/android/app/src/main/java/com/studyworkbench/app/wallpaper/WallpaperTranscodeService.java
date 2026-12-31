@@ -43,6 +43,8 @@ public class WallpaperTranscodeService extends Service {
     public static final String EXTRA_PERCENT = "percent";
     public static final String EXTRA_MESSAGE = "message";
     public static final String EXTRA_ENGINE = "engine";
+    public static final String EXTRA_FORCE_FFMPEG = "forceFfmpeg";
+    public static final String EXTRA_TARGET_FORMAT = "targetFormat";
 
     private Media3Transcoder media3Transcoder;
     private VideoTranscoder ffmpegTranscoder;
@@ -106,6 +108,9 @@ public class WallpaperTranscodeService extends Service {
         int rotation = data.getInt(EXTRA_ROTATION, 0);
         float fps = data.getFloat(EXTRA_FPS, 0f);
         long durationMs = data.getLong(EXTRA_DURATION_MS, 0L);
+        boolean forceFfmpeg = data.getBoolean(EXTRA_FORCE_FFMPEG, false);
+        String rawFormat = data.getString(EXTRA_TARGET_FORMAT, "mp4");
+        String targetFormat = "webm".equalsIgnoreCase(rawFormat) ? "webm" : "mp4";
 
         cancelled.set(false);
         File inputFile = new File(inputPath);
@@ -120,6 +125,32 @@ public class WallpaperTranscodeService extends Service {
             (phase, percent, message) -> sendReply(reply, MSG_PROGRESS, taskId, phase, percent, message, "");
 
         try {
+            if (forceFfmpeg || "webm".equals(targetFormat)) {
+                NativeWallpaperRepository.deleteQuietly(tmpOutFile);
+                sendReply(
+                    reply, MSG_PROGRESS, taskId, "transcoding", 22,
+                    "webm".equals(targetFormat)
+                        ? "正在使用独立进程 FFmpeg 转为 WebM (VP8)…"
+                        : "正在跳过硬件引擎，强制 FFmpeg 重转为 H.264 Main@4.0…",
+                    ""
+                );
+                VideoTranscoder.TranscodeResult directRes = ffmpegTranscoder.transcodeFileToFile(
+                    inputFile, durationMs, tmpOutFile, targetFormat, listener
+                );
+                if (cancelled.get() || directRes.cancelled) {
+                    NativeWallpaperRepository.deleteQuietly(tmpOutFile);
+                    sendReply(reply, MSG_CANCELLED, taskId, "cancelled", 0, "已取消转码", "");
+                    return;
+                }
+                if (directRes.success) {
+                    sendReply(reply, MSG_DONE, taskId, "finalizing", 98, "FFmpeg 转码完成，正在保存…", directRes.engine);
+                    return;
+                }
+                NativeWallpaperRepository.deleteQuietly(tmpOutFile);
+                sendReply(reply, MSG_ERROR, taskId, "error", 0, shorten(directRes.errorMessage, 220), "");
+                return;
+            }
+
             // 一级：Media3 Transformer 硬件转码（零 FFmpeg 崩溃风险）
             VideoTranscoder.TranscodeResult m3Res = media3Transcoder.transcodeFileToFile(
                 inputFile, width, height, rotation, fps, tmpOutFile, listener
@@ -139,7 +170,7 @@ public class WallpaperTranscodeService extends Service {
             sendReply(reply, MSG_PROGRESS, taskId, "transcoding", 22, "硬件引擎不支持该格式，切换 FFmpeg 软解兜底…", "");
 
             VideoTranscoder.TranscodeResult ffRes = ffmpegTranscoder.transcodeFileToFile(
-                inputFile, durationMs, tmpOutFile, listener
+                inputFile, durationMs, tmpOutFile, "mp4", listener
             );
             if (cancelled.get() || ffRes.cancelled) {
                 NativeWallpaperRepository.deleteQuietly(tmpOutFile);
@@ -147,7 +178,7 @@ public class WallpaperTranscodeService extends Service {
                 return;
             }
             if (ffRes.success) {
-                sendReply(reply, MSG_DONE, taskId, "finalizing", 98, "FFmpeg 转码完成，正在保存…", "ffmpeg");
+                sendReply(reply, MSG_DONE, taskId, "finalizing", 98, "FFmpeg 转码完成，正在保存…", ffRes.engine);
                 return;
             }
 

@@ -55,6 +55,18 @@ public final class WallpaperTranscodeClient {
         VideoCompatProbe.ProbeResult probe,
         VideoTranscoder.ProgressListener listener
     ) {
+        return transcodeFile(taskId, inputFile, tmpOutFile, probe, false, "mp4", listener);
+    }
+
+    public VideoTranscoder.TranscodeResult transcodeFile(
+        String taskId,
+        File inputFile,
+        File tmpOutFile,
+        VideoCompatProbe.ProbeResult probe,
+        boolean forceFfmpeg,
+        String targetFormat,
+        VideoTranscoder.ProgressListener listener
+    ) {
         cancelActive();
         cancelled.set(false);
         activeResult.set(null);
@@ -169,6 +181,8 @@ public final class WallpaperTranscodeClient {
             args.putInt(WallpaperTranscodeService.EXTRA_ROTATION, probe != null ? probe.rotation : 0);
             args.putFloat(WallpaperTranscodeService.EXTRA_FPS, probe != null ? probe.frameRate : 0f);
             args.putLong(WallpaperTranscodeService.EXTRA_DURATION_MS, probe != null ? probe.durationMs : 0L);
+            args.putBoolean(WallpaperTranscodeService.EXTRA_FORCE_FFMPEG, forceFfmpeg);
+            args.putString(WallpaperTranscodeService.EXTRA_TARGET_FORMAT, "webm".equalsIgnoreCase(targetFormat) ? "webm" : "mp4");
             startMsg.setData(args);
             svc.send(startMsg);
 

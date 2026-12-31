@@ -43,6 +43,7 @@ import type {
   NativeWallpaperItem,
   SystemWallpaperStatus,
   TranscodeProgressEvent,
+  TranscodeTargetFormat,
   WallpaperFolderBinding,
 } from '../types/models';
 import { useToastActions } from './UiNavContext';
@@ -71,7 +72,19 @@ interface ThemeWallpaperContextValue {
   ) => Promise<void>;
   importNativeWallpaper: () => Promise<NativeWallpaperItem | null>;
   deleteNativeWallpaper: (id: string) => Promise<void>;
-  transcodeFolderWallpaper: (id: string) => Promise<{ mediaUrl: string; cached: boolean } | null>;
+  transcodeFolderWallpaper: (
+    id: string,
+    options?: { force?: boolean; targetFormat?: TranscodeTargetFormat },
+  ) => Promise<{
+    mediaUrl: string;
+    thumbUrl?: string;
+    cached: boolean;
+    format?: TranscodeTargetFormat;
+  } | null>;
+  retranscodeNativeWallpaper: (
+    id: string,
+    options?: { force?: boolean; targetFormat?: TranscodeTargetFormat },
+  ) => Promise<NativeWallpaperItem | null>;
   cancelTranscode: () => Promise<void>;
   refreshNativeStorageStats: () => Promise<{ bytes: number; nativeCount: number; cacheCount: number }>;
   pickWallpaperFolder: () => Promise<void>;
@@ -452,21 +465,63 @@ export function ThemeWallpaperProvider({
   );
 
   const transcodeFolderWallpaper = useCallback(
-    async (id: string): Promise<{ mediaUrl: string; cached: boolean } | null> => {
+    async (
+      id: string,
+      options?: { force?: boolean; targetFormat?: TranscodeTargetFormat },
+    ): Promise<{
+      mediaUrl: string;
+      thumbUrl?: string;
+      cached: boolean;
+      format?: TranscodeTargetFormat;
+    } | null> => {
       if (!isNativeWallpaperSupported()) return null;
       try {
-        const res = await wallpaperBridge.transcodeFolderWallpaper(id);
+        const res = await wallpaperBridge.transcodeFolderWallpaper(id, options);
         setFolderWallpapers((prev) =>
           prev.map((item) =>
             item.id === id
-              ? { ...item, mediaUrl: res.mediaUrl, optimized: true }
+              ? {
+                  ...item,
+                  mediaUrl: res.mediaUrl,
+                  thumbUrl: res.thumbUrl ?? item.thumbUrl,
+                  optimized: true,
+                }
               : item,
           ),
         );
         setNativeStorageBytes(res.storageBytes);
-        return { mediaUrl: res.mediaUrl, cached: res.cached };
+        return {
+          mediaUrl: res.mediaUrl,
+          thumbUrl: res.thumbUrl,
+          cached: res.cached,
+          format: res.format,
+        };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : '自动转码修复失败';
+        const msg = err instanceof Error ? err.message : '转码修复失败';
+        if (msg !== 'CANCELLED' && !msg.includes('取消')) {
+          pushToast(msg, 'error');
+        }
+        return null;
+      }
+    },
+    [pushToast],
+  );
+
+  const retranscodeNativeWallpaper = useCallback(
+    async (
+      id: string,
+      options?: { force?: boolean; targetFormat?: TranscodeTargetFormat },
+    ): Promise<NativeWallpaperItem | null> => {
+      if (!isNativeWallpaperSupported()) return null;
+      try {
+        const res = await wallpaperBridge.retranscodeNativeWallpaper(id, options);
+        setNativeWallpapers(
+          res.items.map((item) => (item.id === res.item.id ? res.item : item)),
+        );
+        setNativeStorageBytes(res.storageBytes);
+        return res.item;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '强制重转失败';
         if (msg !== 'CANCELLED' && !msg.includes('取消')) {
           pushToast(msg, 'error');
         }
@@ -695,6 +750,7 @@ export function ThemeWallpaperProvider({
       importNativeWallpaper,
       deleteNativeWallpaper,
       transcodeFolderWallpaper,
+      retranscodeNativeWallpaper,
       cancelTranscode,
       refreshNativeStorageStats,
       pickWallpaperFolder,
@@ -731,6 +787,7 @@ export function ThemeWallpaperProvider({
       refreshNativeStorageStats,
       refreshWallpaperFolders,
       removeWallpaperFolder,
+      retranscodeNativeWallpaper,
       selectGlobalWallpaper,
       settings,
       syncPassthroughAfterRestore,

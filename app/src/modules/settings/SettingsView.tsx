@@ -22,6 +22,7 @@ import {
   toggleModuleEnabled,
 } from '../../core/moduleRegistry';
 import { ACCENT_PRESETS } from '../../core/themes';
+import { formatFrontendProbeSection } from '../../core/mediaProbe';
 import {
   BUILTIN_THEME_WALLPAPERS,
   describeGlobalWallpaper,
@@ -109,7 +110,11 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
     setDiagLoading(true);
     try {
       const report = await wallpaperBridge.getCrashDiagnostics();
-      setDiagReport(report);
+      const frontendSection = formatFrontendProbeSection();
+      setDiagReport({
+        ...report,
+        reportText: `${report.reportText.trimEnd()}\n${frontendSection}`,
+      });
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '读取异常诊断失败', 'error');
     } finally {

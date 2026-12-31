@@ -6,6 +6,7 @@ import type {
   SystemWallpaperStatus,
   TranscodeProgressEvent,
   TranscodeRecoveryState,
+  TranscodeTargetFormat,
   WallpaperFolderBinding,
 } from '../types/models';
 
@@ -31,9 +32,20 @@ export interface NativeImportResponse {
 export interface TranscodeFolderResponse {
   id: string;
   mediaUrl: string;
+  thumbUrl?: string;
   optimized: boolean;
   cached: boolean;
+  engine?: string;
+  format?: TranscodeTargetFormat;
   storageBytes: number;
+}
+
+export interface RetranscodeNativeResponse {
+  item: NativeWallpaperItem;
+  items: NativeWallpaperItem[];
+  storageBytes: number;
+  engine?: string;
+  format?: TranscodeTargetFormat;
 }
 
 export interface WallpaperStorageStatsResponse {
@@ -57,7 +69,16 @@ interface WallpaperBridgeNative {
   listNativeWallpapers(): Promise<NativeListResponse>;
   importNativeWallpaper(): Promise<NativeImportResponse>;
   deleteNativeWallpaper(options: { id: string }): Promise<NativeListResponse>;
-  transcodeFolderWallpaper(options: { id: string }): Promise<TranscodeFolderResponse>;
+  transcodeFolderWallpaper(options: {
+    id: string;
+    force?: boolean;
+    targetFormat?: TranscodeTargetFormat;
+  }): Promise<TranscodeFolderResponse>;
+  retranscodeNativeWallpaper(options: {
+    id: string;
+    force?: boolean;
+    targetFormat?: TranscodeTargetFormat;
+  }): Promise<RetranscodeNativeResponse>;
   cancelTranscode(): Promise<{ ok: boolean }>;
   getWallpaperStorageStats(): Promise<WallpaperStorageStatsResponse>;
   consumeTranscodeRecovery(): Promise<TranscodeRecoveryState>;
@@ -173,11 +194,32 @@ export const wallpaperBridge = {
     return nativePlugin.deleteNativeWallpaper({ id });
   },
 
-  async transcodeFolderWallpaper(id: string): Promise<TranscodeFolderResponse> {
+  async transcodeFolderWallpaper(
+    id: string,
+    options?: { force?: boolean; targetFormat?: TranscodeTargetFormat },
+  ): Promise<TranscodeFolderResponse> {
     if (!isNativeWallpaperSupported()) {
       throw new Error('仅 Android 原生环境支持自动转码修复');
     }
-    return nativePlugin.transcodeFolderWallpaper({ id });
+    return nativePlugin.transcodeFolderWallpaper({
+      id,
+      force: options?.force ?? false,
+      targetFormat: options?.targetFormat ?? 'mp4',
+    });
+  },
+
+  async retranscodeNativeWallpaper(
+    id: string,
+    options?: { force?: boolean; targetFormat?: TranscodeTargetFormat },
+  ): Promise<RetranscodeNativeResponse> {
+    if (!isNativeWallpaperSupported()) {
+      throw new Error('仅 Android 原生环境支持强制重转');
+    }
+    return nativePlugin.retranscodeNativeWallpaper({
+      id,
+      force: options?.force ?? true,
+      targetFormat: options?.targetFormat ?? 'mp4',
+    });
   },
 
   async cancelTranscode(): Promise<void> {

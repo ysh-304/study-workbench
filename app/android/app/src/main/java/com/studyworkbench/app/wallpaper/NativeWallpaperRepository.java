@@ -222,7 +222,7 @@ public final class NativeWallpaperRepository {
         if (removed != null) {
             deleteQuietly(getMediaFile(removed));
             deleteQuietly(getThumbFile(removed));
-            deleteQuietly(getTranscodedCacheFile(id));
+            deleteTranscodedCacheFiles(id);
             deleteQuietly(new File(getThumbsCacheDir(), id + ".jpg"));
         }
         return removed;
@@ -247,12 +247,28 @@ public final class NativeWallpaperRepository {
         }
     }
 
+    public static String mimeForFile(File file) {
+        if (file == null) return "video/mp4";
+        String lower = file.getName().toLowerCase(Locale.US);
+        return lower.endsWith(".webm") ? "video/webm" : "video/mp4";
+    }
+
     public File getTranscodedCacheFile(String sourceId) {
         if (sourceId == null || !sourceId.matches("^[a-z0-9_]{12,32}$")) return null;
+        File webm = getTranscodedCacheFile(sourceId, "webm");
+        File mp4 = getTranscodedCacheFile(sourceId, "mp4");
+        if (webm != null && mp4 != null) {
+            return webm.lastModified() >= mp4.lastModified() ? webm : mp4;
+        }
+        return webm != null ? webm : mp4;
+    }
+
+    public File getTranscodedCacheFile(String sourceId, String targetFormat) {
+        if (sourceId == null || !sourceId.matches("^[a-z0-9_]{12,32}$")) return null;
+        String ext = "webm".equalsIgnoreCase(targetFormat) ? ".webm" : ".mp4";
         try {
-            File f = resolveSafeChild(getTranscodeCacheDir(), sourceId + ".mp4");
+            File f = resolveSafeChild(getTranscodeCacheDir(), sourceId + ext);
             if (f.exists() && f.isFile() && f.length() > 0) {
-                // 轻量更新 LRU 时间戳
                 //noinspection ResultOfMethodCallIgnored
                 f.setLastModified(System.currentTimeMillis());
                 return f;
@@ -263,15 +279,27 @@ public final class NativeWallpaperRepository {
         }
     }
 
+    public void deleteTranscodedCacheFiles(String sourceId) {
+        if (sourceId == null || !sourceId.matches("^[a-z0-9_]{12,32}$")) return;
+        try {
+            deleteQuietly(resolveSafeChild(getTranscodeCacheDir(), sourceId + ".mp4"));
+            deleteQuietly(resolveSafeChild(getTranscodeCacheDir(), sourceId + ".webm"));
+        } catch (IOException ignored) {
+            // ignore
+        }
+    }
+
     public File commitTranscodedCacheFile(String sourceId, File tmpFile) throws IOException {
+        return commitTranscodedCacheFile(sourceId, tmpFile, "mp4");
+    }
+
+    public File commitTranscodedCacheFile(String sourceId, File tmpFile, String targetFormat) throws IOException {
         if (sourceId == null || !sourceId.matches("^[a-z0-9_]{12,32}$")) {
             throw new IOException("非法缓存 ID");
         }
-        File target = resolveSafeChild(getTranscodeCacheDir(), sourceId + ".mp4");
-        if (target.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            target.delete();
-        }
+        String ext = "webm".equalsIgnoreCase(targetFormat) ? ".webm" : ".mp4";
+        deleteTranscodedCacheFiles(sourceId);
+        File target = resolveSafeChild(getTranscodeCacheDir(), sourceId + ext);
         if (!tmpFile.renameTo(target)) {
             throw new IOException("转码缓存落盘失败");
         }
@@ -283,7 +311,7 @@ public final class NativeWallpaperRepository {
 
     public void pruneTranscodeCache() {
         File dir = getTranscodeCacheDir();
-        File[] files = dir.listFiles((d, name) -> name.endsWith(".mp4"));
+        File[] files = dir.listFiles((d, name) -> name.endsWith(".mp4") || name.endsWith(".webm"));
         if (files == null || files.length == 0) return;
 
         long totalBytes = 0L;
@@ -321,7 +349,7 @@ public final class NativeWallpaperRepository {
         File[] cacheFiles = cacheDir.listFiles();
         if (cacheFiles != null) {
             for (File f : cacheFiles) {
-                if (f.isFile() && f.getName().endsWith(".mp4")) {
+                if (f.isFile() && (f.getName().endsWith(".mp4") || f.getName().endsWith(".webm"))) {
                     bytes += f.length();
                     cacheCount++;
                 }

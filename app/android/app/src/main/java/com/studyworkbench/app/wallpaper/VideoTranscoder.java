@@ -123,18 +123,28 @@ public final class VideoTranscoder {
         }
     }
 
-    /** 对已有本地文件执行 FFmpeg 软解兜底转码输出至 tmpOutFile */
+    /** 对已有本地文件执行 FFmpeg 软解兜底转码输出至 tmpOutFile（默认 mp4 Main@4.0；可选 webm VP8） */
     public TranscodeResult transcodeFileToFile(
         File inputFile,
         long durationMs,
         File tmpOutFile,
         ProgressListener listener
     ) {
+        return transcodeFileToFile(inputFile, durationMs, tmpOutFile, "mp4", listener);
+    }
+
+    public TranscodeResult transcodeFileToFile(
+        File inputFile,
+        long durationMs,
+        File tmpOutFile,
+        String targetFormat,
+        ProgressListener listener
+    ) {
         cancelActive();
         cancelFlag.set(false);
         activeTmpOut.set(tmpOutFile);
         try {
-            return runFfmpeg(inputFile, durationMs, tmpOutFile, listener);
+            return runFfmpeg(inputFile, durationMs, tmpOutFile, targetFormat, listener);
         } catch (Throwable t) {
             NativeWallpaperRepository.deleteQuietly(tmpOutFile);
             String msg = t.getMessage() != null && !t.getMessage().isEmpty()
@@ -152,30 +162,67 @@ public final class VideoTranscoder {
         File tmpOutFile,
         ProgressListener listener
     ) {
+        return runFfmpeg(inputFile, durationMs, tmpOutFile, "mp4", listener);
+    }
+
+    private TranscodeResult runFfmpeg(
+        File inputFile,
+        long durationMs,
+        File tmpOutFile,
+        String targetFormat,
+        ProgressListener listener
+    ) {
+        boolean isWebm = "webm".equalsIgnoreCase(targetFormat);
         if (listener != null) {
-            listener.onProgress("transcoding", 22, "正在使用 FFmpeg 软解兜底转码…");
+            listener.onProgress(
+                "transcoding",
+                22,
+                isWebm ? "正在转为 WebM (VP8) 兼容格式…" : "正在使用 FFmpeg 转为 H.264 Main@4.0 MP4…"
+            );
         }
 
-        // 限制解码/编码线程数与 lookahead 缓冲，避免 8 核设备解码 4K + libx264 吃光内存触发 lmkd 强杀
-        String[] args = new String[] {
-            "-y",
-            "-threads", "2",
-            "-i", inputFile.getAbsolutePath(),
-            "-map", "0:v:0",
-            "-an",
-            "-c:v", "libx264",
-            "-threads", "2",
-            "-x264-params", "threads=2:lookahead-threads=1:rc-lookahead=15",
-            "-pix_fmt", "yuv420p",
-            "-profile:v", "high",
-            "-level", "4.1",
-            "-vf", "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-r", "30",
-            "-crf", "20",
-            "-preset", "veryfast",
-            "-movflags", "+faststart",
-            tmpOutFile.getAbsolutePath(),
-        };
+        // 限制解码/编码线程数与缓冲，避免 8 核设备解码 4K 吃光内存触发 lmkd 强杀
+        String[] args;
+        if (isWebm) {
+            args = new String[] {
+                "-y",
+                "-threads", "2",
+                "-i", inputFile.getAbsolutePath(),
+                "-map", "0:v:0",
+                "-an",
+                "-c:v", "libvpx",
+                "-threads", "2",
+                "-deadline", "realtime",
+                "-cpu-used", "4",
+                "-crf", "24",
+                "-b:v", "2500k",
+                "-pix_fmt", "yuv420p",
+                "-vf", "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-r", "30",
+                "-f", "webm",
+                tmpOutFile.getAbsolutePath(),
+            };
+        } else {
+            args = new String[] {
+                "-y",
+                "-threads", "2",
+                "-i", inputFile.getAbsolutePath(),
+                "-map", "0:v:0",
+                "-an",
+                "-c:v", "libx264",
+                "-threads", "2",
+                "-x264-params", "threads=2:lookahead-threads=1:rc-lookahead=15",
+                "-pix_fmt", "yuv420p",
+                "-profile:v", "main",
+                "-level", "4.0",
+                "-vf", "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-r", "30",
+                "-crf", "20",
+                "-preset", "veryfast",
+                "-movflags", "+faststart",
+                tmpOutFile.getAbsolutePath(),
+            };
+        }
 
         CountDownLatch latch = new CountDownLatch(1);
         AtomicReference<FFmpegSession> sessionRef = new AtomicReference<>(null);
@@ -243,7 +290,7 @@ public final class VideoTranscoder {
         }
         if (ReturnCode.isSuccess(rc) && tmpOutFile.exists() && tmpOutFile.length() > 0) {
             if (listener != null) listener.onProgress("finalizing", 98, "正在保存并建立缓存…");
-            return TranscodeResult.ok("ffmpeg");
+            return TranscodeResult.ok(isWebm ? "ffmpeg-webm" : "ffmpeg-mp4");
         }
 
         String tail = extractLogTail(finished.getOutput());

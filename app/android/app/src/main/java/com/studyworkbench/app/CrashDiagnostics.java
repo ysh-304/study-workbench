@@ -8,6 +8,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
 
+import com.studyworkbench.app.wallpaper.LocalMediaStreamServer;
 import com.studyworkbench.app.wallpaper.TranscodeCircuitBreaker;
 
 import java.io.ByteArrayOutputStream;
@@ -292,6 +293,13 @@ public final class CrashDiagnostics {
         } else {
             hasRecords = true;
             sb.append(txLog).append('\n');
+        }
+
+        sb.append("\n[5] 同源媒体拦截诊断 (/__swb_media__/)\n");
+        try {
+            sb.append(LocalMediaStreamServer.getInstance(ctx).formatDiagnosticsSummary());
+        } catch (Throwable t) {
+            sb.append("读取媒体拦截诊断失败: ").append(t.getMessage()).append('\n');
         }
 
         String summary = hasRecords

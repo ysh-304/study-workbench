@@ -112,15 +112,9 @@ public class WallpaperBridgePlugin extends Plugin {
             transcodeClient = new WallpaperTranscodeClient(getContext());
         }
         if (streamServer == null) {
-            streamServer = new LocalMediaStreamServer(getContext());
+            streamServer = LocalMediaStreamServer.getInstance(getContext());
         }
-        if (!streamServer.isRunning()) {
-            try {
-                streamServer.start();
-            } catch (Throwable ignored) {
-                // 极端端口受限场景后续调用重试
-            }
-        }
+        streamServer.claimOwner(this);
     }
 
     private SharedPreferences prefs() {
@@ -578,6 +572,9 @@ public class WallpaperBridgePlugin extends Plugin {
     public void transcodeFolderWallpaper(PluginCall call) {
         ensureCoreComponents();
         String id = call.getString("id", "");
+        boolean force = Boolean.TRUE.equals(call.getBoolean("force", false));
+        String rawFormat = call.getString("targetFormat", "mp4");
+        String targetFormat = "webm".equalsIgnoreCase(rawFormat) ? "webm" : "mp4";
         if (id == null || !id.matches("^[a-z0-9_]{12,32}$")) {
             call.reject("非法壁纸 ID");
             return;
@@ -596,17 +593,28 @@ public class WallpaperBridgePlugin extends Plugin {
             File tmpIn = null;
             File tmpOut = null;
             try {
-                File existing = repository.getTranscodedCacheFile(id);
-                if (existing != null) {
-                    streamServer.overrideFolderWithCachedFile(id, existing);
-                    JSObject ret = new JSObject();
-                    ret.put("id", id);
-                    ret.put("mediaUrl", streamServer.buildMediaUrlWithVersion(id, existing.lastModified()));
-                    ret.put("optimized", true);
-                    ret.put("cached", true);
-                    ret.put("storageBytes", repository.computeStorageStats().bytes);
-                    call.resolve(ret);
-                    return;
+                if (force) {
+                    repository.deleteTranscodedCacheFiles(id);
+                    streamServer.clearFolderOverride(id);
+                    WallpaperFolderScanner.deleteThumbnailCache(getContext(), id);
+                } else {
+                    File existing = repository.getTranscodedCacheFile(id, targetFormat);
+                    if (existing != null) {
+                        String mime = NativeWallpaperRepository.mimeForFile(existing);
+                        streamServer.overrideFolderWithCachedFile(id, existing, mime);
+                        WallpaperFolderScanner.getOrCreateThumbnail(getContext(), entry, existing);
+                        long ver = existing.lastModified();
+                        JSObject ret = new JSObject();
+                        ret.put("id", id);
+                        ret.put("mediaUrl", streamServer.buildMediaUrlWithVersion(id, ver));
+                        ret.put("thumbUrl", streamServer.buildThumbUrlWithVersion(id, ver));
+                        ret.put("optimized", true);
+                        ret.put("cached", true);
+                        ret.put("format", targetFormat);
+                        ret.put("storageBytes", repository.computeStorageStats().bytes);
+                        call.resolve(ret);
+                        return;
+                    }
                 }
 
                 ensureEnoughDiskSpace(entry.sliceLength > 0 ? entry.sliceLength : resolveExpectedSourceBytes(entry.mediaUri, entry.sizeBytes));
@@ -617,7 +625,8 @@ public class WallpaperBridgePlugin extends Plugin {
                 );
 
                 tmpIn = createTempInputFile(id, normalizeSafeVideoExt(ext));
-                tmpOut = repository.createTempFile(repository.getTranscodeCacheDir(), id, ".tmp.mp4");
+                String tmpOutExt = "webm".equals(targetFormat) ? ".tmp.webm" : ".tmp.mp4";
+                tmpOut = repository.createTempFile(repository.getTranscodeCacheDir(), id, tmpOutExt);
                 extractCancelled.set(false);
                 circuitBreaker.markInFlightSync(id, entry.title);
 
@@ -639,8 +648,9 @@ public class WallpaperBridgePlugin extends Plugin {
                     return;
                 }
 
+                boolean forceFfmpeg = force || "webm".equals(targetFormat);
                 VideoTranscoder.TranscodeResult res = transcodeClient.transcodeFile(
-                    id, tmpIn, tmpOut, probe,
+                    id, tmpIn, tmpOut, probe, forceFfmpeg, targetFormat,
                     (phase, pct, msg) -> emitProgress(id, phase, pct, msg)
                 );
                 if (res.cancelled || extractCancelled.get()) {
@@ -656,23 +666,147 @@ public class WallpaperBridgePlugin extends Plugin {
                     call.reject(res.errorMessage);
                     return;
                 }
-                File committed = repository.commitTranscodedCacheFile(id, tmpOut);
+                File committed = repository.commitTranscodedCacheFile(id, tmpOut, targetFormat);
                 tmpOut = null;
                 circuitBreaker.clearFailureSync(id);
-                streamServer.overrideFolderWithCachedFile(id, committed);
+                String mime = NativeWallpaperRepository.mimeForFile(committed);
+                streamServer.overrideFolderWithCachedFile(id, committed, mime);
+                WallpaperFolderScanner.deleteThumbnailCache(getContext(), id);
+                WallpaperFolderScanner.getOrCreateThumbnail(getContext(), entry, committed);
+                long ver = System.currentTimeMillis();
                 emitProgress(id, "done", 100, "已完成转码优化并缓存");
 
                 JSObject ret = new JSObject();
                 ret.put("id", id);
-                ret.put("mediaUrl", streamServer.buildMediaUrlWithVersion(id, committed.lastModified()));
+                ret.put("mediaUrl", streamServer.buildMediaUrlWithVersion(id, ver));
+                ret.put("thumbUrl", streamServer.buildThumbUrlWithVersion(id, ver));
                 ret.put("optimized", true);
                 ret.put("cached", false);
                 ret.put("engine", res.engine);
+                ret.put("format", targetFormat);
                 ret.put("storageBytes", repository.computeStorageStats().bytes);
                 call.resolve(ret);
             } catch (Throwable e) {
                 String msg = safeThrowableMsg(e, "转码修复失败");
                 circuitBreaker.recordFailureSync(id, entry.title, msg);
+                emitProgress(id, "error", 0, msg);
+                call.reject(msg);
+            } finally {
+                circuitBreaker.clearInFlightSync();
+                NativeWallpaperRepository.deleteQuietly(tmpIn);
+                NativeWallpaperRepository.deleteQuietly(tmpOut);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void retranscodeNativeWallpaper(PluginCall call) {
+        ensureCoreComponents();
+        String id = call.getString("id", "");
+        boolean force = !Boolean.FALSE.equals(call.getBoolean("force", true));
+        String rawFormat = call.getString("targetFormat", "mp4");
+        String targetFormat = "webm".equalsIgnoreCase(rawFormat) ? "webm" : "mp4";
+        if (id == null || !id.startsWith("nw_")) {
+            call.reject("非法原生壁纸 ID");
+            return;
+        }
+        NativeWallpaperRepository.NativeWallpaperRecord orig = repository.findRecord(id);
+        if (orig == null || !"video".equals(orig.mediaKind)) {
+            call.reject("未找到该原生视频壁纸");
+            return;
+        }
+        File origFile = repository.getMediaFile(orig);
+        if (origFile == null || !origFile.exists() || origFile.length() < 256) {
+            call.reject("原视频文件已缺失");
+            return;
+        }
+
+        importExecutor.execute(() -> {
+            File tmpIn = null;
+            File tmpOut = null;
+            try {
+                ensureEnoughDiskSpace(origFile.length());
+                emitProgress(id, "probing", 4, "正在分析本地视频格式…");
+                VideoCompatProbe.ProbeResult probe = VideoCompatProbe.probeFile(origFile, orig.fileName);
+
+                tmpIn = createTempInputFile(id, normalizeSafeVideoExt(orig.fileName));
+                String outExt = "webm".equals(targetFormat) ? ".webm" : ".mp4";
+                tmpOut = repository.createTempFile(repository.getWallpapersDir(), id, ".tmp" + outExt);
+                extractCancelled.set(false);
+                circuitBreaker.markInFlightSync(id, orig.title);
+
+                emitProgress(id, "extracting", 8, "正在准备源视频副本…");
+                try (FileInputStream fis = new FileInputStream(origFile);
+                     FileOutputStream fos = new FileOutputStream(tmpIn)) {
+                    byte[] buf = new byte[COPY_BUF_SIZE];
+                    int n;
+                    while (!extractCancelled.get() && (n = fis.read(buf)) >= 0) {
+                        fos.write(buf, 0, n);
+                    }
+                    fos.flush();
+                }
+                if (extractCancelled.get()) {
+                    emitProgress(id, "cancelled", 0, "已取消转码");
+                    call.reject("CANCELLED");
+                    return;
+                }
+
+                VideoTranscoder.TranscodeResult res = transcodeClient.transcodeFile(
+                    id, tmpIn, tmpOut, probe, force || "webm".equals(targetFormat), targetFormat,
+                    (phase, pct, msg) -> emitProgress(id, phase, pct, msg)
+                );
+                if (res.cancelled || extractCancelled.get()) {
+                    NativeWallpaperRepository.deleteQuietly(tmpOut);
+                    emitProgress(id, "cancelled", 0, "已取消转码");
+                    call.reject("CANCELLED");
+                    return;
+                }
+                if (!res.success) {
+                    NativeWallpaperRepository.deleteQuietly(tmpOut);
+                    circuitBreaker.recordFailureSync(id, orig.title, res.errorMessage);
+                    emitProgress(id, "error", 0, res.errorMessage);
+                    call.reject(res.errorMessage);
+                    return;
+                }
+
+                String finalFileName = id + outExt;
+                File finalFile = NativeWallpaperRepository.resolveSafeChild(repository.getWallpapersDir(), finalFileName);
+                if (finalFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    finalFile.delete();
+                }
+                if (!tmpOut.renameTo(finalFile)) {
+                    throw new IOException("保存重转视频失败");
+                }
+                tmpOut = null;
+                if (!orig.fileName.equals(finalFileName)) {
+                    NativeWallpaperRepository.deleteQuietly(origFile);
+                }
+
+                WallpaperFolderScanner.deleteThumbnailCache(getContext(), id);
+                NativeWallpaperRepository.deleteQuietly(repository.getThumbFile(orig));
+                String thumbName = saveVideoThumb(id, finalFile, null, 0L, -1L);
+                String mime = "webm".equals(targetFormat) ? "video/webm" : "video/mp4";
+                NativeWallpaperRepository.NativeWallpaperRecord updated = new NativeWallpaperRepository.NativeWallpaperRecord(
+                    id, orig.title, "video", orig.originTag, mime, finalFileName, thumbName,
+                    finalFile.length(), true, orig.createdAt
+                );
+                repository.saveRecord(updated);
+                circuitBreaker.clearFailureSync(id);
+
+                long ver = System.currentTimeMillis();
+                JSObject payload = buildNativeListPayload();
+                JSObject itemJs = recordToJs(updated);
+                itemJs.put("mediaUrl", streamServer.buildMediaUrlWithVersion(id, ver));
+                itemJs.put("thumbUrl", streamServer.buildThumbUrlWithVersion(id, ver));
+                payload.put("item", itemJs);
+                payload.put("engine", res.engine);
+                payload.put("format", targetFormat);
+                emitProgress(id, "done", 100, "已完成强制重转");
+                call.resolve(payload);
+            } catch (Throwable e) {
+                String msg = safeThrowableMsg(e, "强制重转失败");
+                circuitBreaker.recordFailureSync(id, orig.title, msg);
                 emitProgress(id, "error", 0, msg);
                 call.reject(msg);
             } finally {
@@ -843,10 +977,8 @@ public class WallpaperBridgePlugin extends Plugin {
         List<NativeWallpaperRepository.NativeWallpaperRecord> records = repository.listRecords();
         streamServer.replaceNativeEntries(records, repository);
         JSArray arr = new JSArray();
-        if (streamServer.isRunning()) {
-            for (NativeWallpaperRepository.NativeWallpaperRecord r : records) {
-                arr.put(recordToJs(r));
-            }
+        for (NativeWallpaperRepository.NativeWallpaperRecord r : records) {
+            arr.put(recordToJs(r));
         }
         JSObject ret = new JSObject();
         ret.put("items", arr);
@@ -861,8 +993,11 @@ public class WallpaperBridgePlugin extends Plugin {
         obj.put("mediaKind", r.mediaKind);
         obj.put("originTag", r.originTag);
         obj.put("mimeType", r.mimeType);
-        obj.put("mediaUrl", streamServer.buildMediaUrl(r.id));
-        obj.put("thumbUrl", repository.getThumbFile(r) != null ? streamServer.buildThumbUrl(r.id) : null);
+        File media = repository.getMediaFile(r);
+        long ver = media != null ? media.lastModified() : r.createdAt;
+        obj.put("mediaUrl", streamServer.buildMediaUrlWithVersion(r.id, ver));
+        boolean hasThumb = repository.getThumbFile(r) != null || "video".equals(r.mediaKind);
+        obj.put("thumbUrl", hasThumb ? streamServer.buildThumbUrlWithVersion(r.id, ver) : null);
         obj.put("sizeBytes", r.sizeBytes);
         obj.put("optimized", r.optimized);
         obj.put("createdAt", r.createdAt);
@@ -919,26 +1054,26 @@ public class WallpaperBridgePlugin extends Plugin {
         }
 
         JSArray itemsArr = new JSArray();
-        if (streamServer.isRunning()) {
-            for (WallpaperFolderScanner.ScannedEntry entry : allEntries) {
-                File cached = "video".equals(entry.mediaKind)
-                    ? repository.getTranscodedCacheFile(entry.id)
-                    : null;
-                boolean optimized = cached != null;
-                JSObject obj = new JSObject();
-                obj.put("id", entry.id);
-                obj.put("folderId", entry.folderId);
-                obj.put("title", entry.title);
-                obj.put("mediaKind", entry.mediaKind);
-                obj.put("originTag", entry.originTag);
-                obj.put("mediaUrl", optimized
-                    ? streamServer.buildMediaUrlWithVersion(entry.id, cached.lastModified())
-                    : streamServer.buildMediaUrl(entry.id));
-                obj.put("thumbUrl", streamServer.buildThumbUrl(entry.id));
-                obj.put("sizeBytes", optimized ? cached.length() : entry.sizeBytes);
-                obj.put("optimized", optimized);
-                itemsArr.put(obj);
-            }
+        for (WallpaperFolderScanner.ScannedEntry entry : allEntries) {
+            File cached = "video".equals(entry.mediaKind)
+                ? repository.getTranscodedCacheFile(entry.id)
+                : null;
+            boolean optimized = cached != null;
+            JSObject obj = new JSObject();
+            obj.put("id", entry.id);
+            obj.put("folderId", entry.folderId);
+            obj.put("title", entry.title);
+            obj.put("mediaKind", entry.mediaKind);
+            obj.put("originTag", entry.originTag);
+            obj.put("mediaUrl", optimized
+                ? streamServer.buildMediaUrlWithVersion(entry.id, cached.lastModified())
+                : streamServer.buildMediaUrl(entry.id));
+            obj.put("thumbUrl", optimized
+                ? streamServer.buildThumbUrlWithVersion(entry.id, cached.lastModified())
+                : streamServer.buildThumbUrl(entry.id));
+            obj.put("sizeBytes", optimized ? cached.length() : entry.sizeBytes);
+            obj.put("optimized", optimized);
+            itemsArr.put(obj);
         }
 
         JSObject ret = new JSObject();
@@ -1273,7 +1408,7 @@ public class WallpaperBridgePlugin extends Plugin {
             transcodeClient = null;
         }
         if (streamServer != null) {
-            streamServer.shutdown();
+            streamServer.clearIfOwner(this);
             streamServer = null;
         }
         scanExecutor.shutdownNow();

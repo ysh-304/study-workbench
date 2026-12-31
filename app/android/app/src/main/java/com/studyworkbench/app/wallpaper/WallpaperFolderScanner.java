@@ -473,21 +473,42 @@ public final class WallpaperFolderScanner {
         return base.trim().isEmpty() ? "自定义壁纸" : base.trim();
     }
 
+    public static void deleteThumbnailCache(Context ctx, String id) {
+        if (ctx == null || id == null || id.isEmpty()) return;
+        File cacheDir = new File(ctx.getCacheDir(), "wp_thumbs");
+        File outFile = new File(cacheDir, id + ".jpg");
+        if (outFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            outFile.delete();
+        }
+    }
+
     public static File getOrCreateThumbnail(Context ctx, ScannedEntry entry) {
+        return getOrCreateThumbnail(ctx, entry, null);
+    }
+
+    public static File getOrCreateThumbnail(Context ctx, ScannedEntry entry, File transcodedOverride) {
         File cacheDir = new File(ctx.getCacheDir(), "wp_thumbs");
         if (!cacheDir.exists() && !cacheDir.mkdirs()) {
             return null;
         }
         File outFile = new File(cacheDir, entry.id + ".jpg");
+        boolean hasOverride = transcodedOverride != null && transcodedOverride.exists() && transcodedOverride.length() > 256;
         if (outFile.exists() && outFile.length() > 0) {
-            return outFile;
+            if (!hasOverride || outFile.lastModified() >= transcodedOverride.lastModified()) {
+                return outFile;
+            }
         }
 
         Bitmap bmp = null;
         try {
-            if (entry.thumbUri != null && entry.thumbSliceLength > 0) {
+            // 若已有转码缓存文件，优先从干净的标准转码文件抽帧，避免继续抽损坏的原视频
+            if (hasOverride) {
+                bmp = extractVideoFrameFromFile(transcodedOverride, MAX_THUMB_DIM);
+            }
+            if (bmp == null && entry.thumbUri != null && entry.thumbSliceLength > 0) {
                 bmp = decodeScaledSliceBitmap(ctx, entry.thumbUri, entry.thumbSliceOffset, entry.thumbSliceLength, MAX_THUMB_DIM);
-            } else if (entry.thumbUri != null) {
+            } else if (bmp == null && entry.thumbUri != null) {
                 bmp = decodeScaledBitmap(ctx.getContentResolver(), entry.thumbUri, MAX_THUMB_DIM);
             }
             if (bmp == null && "video".equals(entry.mediaKind)) {
@@ -499,6 +520,10 @@ public final class WallpaperFolderScanner {
             try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
                 bmp.compress(Bitmap.CompressFormat.JPEG, 80, fos);
             }
+            if (outFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                outFile.delete();
+            }
             if (!tmpFile.renameTo(outFile)) {
                 //noinspection ResultOfMethodCallIgnored
                 tmpFile.delete();
@@ -506,12 +531,48 @@ public final class WallpaperFolderScanner {
             }
             pruneThumbCache(cacheDir);
             return outFile;
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return null;
         } finally {
             if (bmp != null && !bmp.isRecycled()) {
                 bmp.recycle();
             }
+        }
+    }
+
+    public static File getOrCreateVideoThumbnailFromFile(Context ctx, String id, File videoFile) {
+        if (ctx == null || id == null || videoFile == null || !videoFile.exists() || videoFile.length() < 256) {
+            return null;
+        }
+        File cacheDir = new File(ctx.getCacheDir(), "wp_thumbs");
+        if (!cacheDir.exists() && !cacheDir.mkdirs()) return null;
+        File outFile = new File(cacheDir, id + ".jpg");
+        if (outFile.exists() && outFile.length() > 0 && outFile.lastModified() >= videoFile.lastModified()) {
+            return outFile;
+        }
+        Bitmap bmp = null;
+        try {
+            bmp = extractVideoFrameFromFile(videoFile, MAX_THUMB_DIM);
+            if (bmp == null) return null;
+            File tmpFile = new File(cacheDir, id + ".jpg.tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
+                bmp.compress(Bitmap.CompressFormat.JPEG, 80, fos);
+            }
+            if (outFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                outFile.delete();
+            }
+            if (!tmpFile.renameTo(outFile)) {
+                //noinspection ResultOfMethodCallIgnored
+                tmpFile.delete();
+                return null;
+            }
+            pruneThumbCache(cacheDir);
+            return outFile;
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            if (bmp != null && !bmp.isRecycled()) bmp.recycle();
         }
     }
 
@@ -583,6 +644,22 @@ public final class WallpaperFolderScanner {
         }
     }
 
+    private static Bitmap extractVideoFrameFromFile(File videoFile, int maxDim) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(videoFile.getAbsolutePath());
+            return grabBestFrame(retriever, maxDim);
+        } catch (Throwable e) {
+            return null;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Throwable ignored) {
+                // ignore
+            }
+        }
+    }
+
     private static Bitmap extractVideoFrame(Context ctx, ScannedEntry entry, int maxDim) {
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
@@ -594,24 +671,38 @@ public final class WallpaperFolderScanner {
                         Math.max(0L, afd.getStartOffset()) + Math.max(0L, entry.sliceOffset),
                         entry.sliceLength
                     );
-                    Bitmap frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                    if (frame == null) frame = retriever.getFrameAtTime(-1);
-                    return scaleDown(frame, maxDim);
+                    return grabBestFrame(retriever, maxDim);
                 }
             }
             retriever.setDataSource(ctx, entry.mediaUri);
-            Bitmap frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            if (frame == null) frame = retriever.getFrameAtTime(-1);
-            return scaleDown(frame, maxDim);
-        } catch (Exception e) {
+            return grabBestFrame(retriever, maxDim);
+        } catch (Throwable e) {
             return null;
         } finally {
             try {
                 retriever.release();
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // ignore
             }
         }
+    }
+
+    private static Bitmap grabBestFrame(MediaMetadataRetriever retriever, int maxDim) {
+        Bitmap frame = null;
+        try {
+            frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+        } catch (Throwable ignored) {}
+        if (frame == null) {
+            try {
+                frame = retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            } catch (Throwable ignored) {}
+        }
+        if (frame == null) {
+            try {
+                frame = retriever.getFrameAtTime(-1);
+            } catch (Throwable ignored) {}
+        }
+        return scaleDown(frame, maxDim);
     }
 
     private static Bitmap scaleDown(Bitmap src, int maxDim) {

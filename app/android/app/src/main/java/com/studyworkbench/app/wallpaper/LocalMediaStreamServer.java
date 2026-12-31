@@ -2,60 +2,73 @@ package com.studyworkbench.app.wallpaper;
 
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
+import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
-import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.io.RandomAccessFile;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.Collection;
+import java.util.Date;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 仅绑定 127.0.0.1 随机端口的统一本地壁纸媒体流服务：
- * - 统一托管「公共文件夹 SAF / .mpkg 切片」「原生私有壁纸文件」「FFmpeg 转码缓存文件」；
- * - 128-bit 随机会话 Token（常量时间校验）+ 严格白名单 ID（^[a-z0-9_]{12,32}$），绝不接受路径或 URI；
- * - 私有文件直接基于 RandomAccessFile 提供高性能 HTTP 206 Partial Content；
- * - CORS 仅按请求 Origin 白名单回显（https/http localhost 与 127.0.0.1），带 Vary: Origin；
- * - 8 线程守护池避免并发 Range / 缩略图互相阻塞；SAF 长度未知时不伪造 206。
+ * 同源 HTTPS 进程内壁纸媒体拦截器（彻底淘汰跨协议 http://127.0.0.1 本地端口）：
+ * - 拦截 https://localhost/__swb_media__/(media|thumb)/<id>?token=<sessionToken>；
+ * - 严格安全边界：仅放行同源非主文档请求（!isForMainFrame()）、白名单 ID 与 128-bit 常量时间 Token；
+ * - 二进制 WebResourceResponse 的 encoding 严格传 null（禁止 "UTF-8"）；
+ * - 支持 HTTP 206 Partial Content（RandomAccessFile / AssetFileDescriptor 有界流，close() 时安全释放句柄）；
+ * - 内置最近 24 条请求诊断环形日志供「查看异常诊断」实时呈现。
  */
 public final class LocalMediaStreamServer {
-    private static final Pattern ROUTE_PATTERN = Pattern.compile("^/(media|thumb)/([a-z0-9_]{12,32})$");
+    public static final String PATH_PREFIX = "/__swb_media__/";
+    private static final Pattern ROUTE_PATTERN = Pattern.compile("^/__swb_media__/(media|thumb)/([a-z0-9_]{12,32})$");
     private static final Pattern RANGE_PATTERN = Pattern.compile("^bytes=(\\d*)-(\\d*)$");
-    private static final Pattern ORIGIN_ALLOW_PATTERN = Pattern.compile(
-        "^https?://(localhost|127\\.0\\.0\\.1)(:\\d{1,5})?$",
-        Pattern.CASE_INSENSITIVE
-    );
-    private static final int COPY_BUF_SIZE = 64 * 1024;
-    private static final String DEFAULT_ALLOWED_ORIGIN = "https://localhost";
+    private static final int MAX_DIAG_LOGS = 24;
 
-    private static final class FileTarget {
+    private static volatile LocalMediaStreamServer sInstance;
+
+    public static LocalMediaStreamServer getInstance(Context context) {
+        if (sInstance == null) {
+            synchronized (LocalMediaStreamServer.class) {
+                if (sInstance == null) {
+                    sInstance = new LocalMediaStreamServer(context.getApplicationContext());
+                }
+            }
+        }
+        return sInstance;
+    }
+
+    static final class FileTarget {
         final File mediaFile;
         final File thumbFile; // 可为 null
         final String mimeType;
+        final String mediaKind; // "video" | "image"
 
-        FileTarget(File mediaFile, File thumbFile, String mimeType) {
+        FileTarget(File mediaFile, File thumbFile, String mimeType, String mediaKind) {
             this.mediaFile = mediaFile;
             this.thumbFile = thumbFile;
-            this.mimeType = mimeType;
+            this.mimeType = mimeType != null && !mimeType.isEmpty() ? mimeType : "application/octet-stream";
+            this.mediaKind = mediaKind != null ? mediaKind : "image";
         }
     }
 
@@ -63,21 +76,17 @@ public final class LocalMediaStreamServer {
     private final String sessionToken;
     private final ConcurrentHashMap<String, WallpaperFolderScanner.ScannedEntry> folderEntries = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, FileTarget> nativeFiles = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, File> folderTranscodeOverrides = new ConcurrentHashMap<>();
-    private final ExecutorService workerPool;
-    private ServerSocket serverSocket;
-    private Thread acceptThread;
-    private volatile boolean running = false;
-    private int port = -1;
+    private final ConcurrentHashMap<String, FileTarget> folderTranscodeOverrides = new ConcurrentHashMap<>();
+    private final AtomicReference<Object> activeOwner = new AtomicReference<>(null);
 
-    public LocalMediaStreamServer(Context context) {
+    private final AtomicLong totalMediaRequests = new AtomicLong(0L);
+    private final AtomicLong totalThumbRequests = new AtomicLong(0L);
+    private final AtomicLong errorResponses = new AtomicLong(0L);
+    private final ArrayDeque<String> recentLogs = new ArrayDeque<>(MAX_DIAG_LOGS);
+
+    private LocalMediaStreamServer(Context context) {
         this.appContext = context.getApplicationContext();
         this.sessionToken = generateTokenHex();
-        this.workerPool = Executors.newFixedThreadPool(8, r -> {
-            Thread t = new Thread(r, "swb-wp-stream");
-            t.setDaemon(true);
-            return t;
-        });
     }
 
     private static String generateTokenHex() {
@@ -90,14 +99,16 @@ public final class LocalMediaStreamServer {
         return sb.toString();
     }
 
-    public synchronized void start() throws IOException {
-        if (running) return;
-        serverSocket = new ServerSocket(0, 24, InetAddress.getLoopbackAddress());
-        port = serverSocket.getLocalPort();
-        running = true;
-        acceptThread = new Thread(this::acceptLoop, "swb-wp-accept");
-        acceptThread.setDaemon(true);
-        acceptThread.start();
+    public void claimOwner(Object owner) {
+        activeOwner.set(owner);
+    }
+
+    public void clearIfOwner(Object owner) {
+        if (activeOwner.compareAndSet(owner, null)) {
+            folderEntries.clear();
+            nativeFiles.clear();
+            folderTranscodeOverrides.clear();
+        }
     }
 
     public void replaceFolderEntries(
@@ -111,16 +122,35 @@ public final class LocalMediaStreamServer {
             if (repo != null && "video".equals(e.mediaKind)) {
                 File cached = repo.getTranscodedCacheFile(e.id);
                 if (cached != null) {
-                    folderTranscodeOverrides.put(e.id, cached);
+                    String mime = NativeWallpaperRepository.mimeForFile(cached);
+                    folderTranscodeOverrides.put(e.id, new FileTarget(cached, null, mime, "video"));
                 }
             }
         }
     }
 
-    public void overrideFolderWithCachedFile(String id, File cachedFile) {
+    public void overrideFolderWithCachedFile(String id, File cachedFile, String mimeType) {
         if (id != null && cachedFile != null && cachedFile.exists() && cachedFile.length() > 0) {
-            folderTranscodeOverrides.put(id, cachedFile);
+            String mime = (mimeType != null && !mimeType.isEmpty())
+                ? mimeType
+                : NativeWallpaperRepository.mimeForFile(cachedFile);
+            folderTranscodeOverrides.put(id, new FileTarget(cachedFile, null, mime, "video"));
         }
+    }
+
+    public void clearFolderOverride(String id) {
+        if (id != null) {
+            folderTranscodeOverrides.remove(id);
+        }
+    }
+
+    public File getFolderOverrideFile(String id) {
+        if (id == null) return null;
+        FileTarget t = folderTranscodeOverrides.get(id);
+        if (t != null && t.mediaFile != null && t.mediaFile.exists() && t.mediaFile.length() > 0) {
+            return t.mediaFile;
+        }
+        return null;
     }
 
     public void replaceNativeEntries(
@@ -132,13 +162,13 @@ public final class LocalMediaStreamServer {
             File media = repo.getMediaFile(r);
             if (media != null && media.exists() && media.length() > 0) {
                 File thumb = repo.getThumbFile(r);
-                nativeFiles.put(r.id, new FileTarget(media, thumb, r.mimeType));
+                nativeFiles.put(r.id, new FileTarget(media, thumb, r.mimeType, r.mediaKind));
             }
         }
     }
 
     public String buildMediaUrl(String id) {
-        return "http://127.0.0.1:" + port + "/media/" + id + "?token=" + sessionToken;
+        return "https://localhost/__swb_media__/media/" + id + "?token=" + sessionToken;
     }
 
     public String buildMediaUrlWithVersion(String id, long versionStamp) {
@@ -146,322 +176,330 @@ public final class LocalMediaStreamServer {
     }
 
     public String buildThumbUrl(String id) {
-        return "http://127.0.0.1:" + port + "/thumb/" + id + "?token=" + sessionToken;
+        return "https://localhost/__swb_media__/thumb/" + id + "?token=" + sessionToken;
     }
 
-    public boolean isRunning() {
-        return running && port > 0;
+    public String buildThumbUrlWithVersion(String id, long versionStamp) {
+        return buildThumbUrl(id) + "&v=" + versionStamp;
     }
 
-    private void acceptLoop() {
-        while (running) {
-            try {
-                final Socket client = serverSocket.accept();
-                workerPool.execute(() -> handleClient(client));
-            } catch (IOException e) {
-                if (!running) break;
-            }
+    /** 供 BridgeWebViewClient.shouldInterceptRequest 调用；非本服务路径立即返回 null */
+    public WebResourceResponse interceptRequest(WebResourceRequest request) {
+        if (request == null || request.isForMainFrame()) return null;
+        Uri url = request.getUrl();
+        if (url == null) return null;
+        if (!"https".equalsIgnoreCase(url.getScheme()) || !"localhost".equalsIgnoreCase(url.getHost())) {
+            return null;
         }
-    }
+        String path = url.getPath();
+        if (path == null || !path.startsWith(PATH_PREFIX)) return null;
 
-    private void handleClient(Socket socket) {
-        try (Socket s = socket) {
-            s.setSoTimeout(15000);
-            BufferedReader reader = new BufferedReader(
-                new InputStreamReader(new BufferedInputStream(s.getInputStream()), StandardCharsets.US_ASCII)
-            );
-            OutputStream out = new BufferedOutputStream(s.getOutputStream(), COPY_BUF_SIZE);
+        String method = request.getMethod() != null ? request.getMethod().toUpperCase(Locale.US) : "GET";
+        String rangeHeader = getHeaderIgnoreCase(request.getRequestHeaders(), "range");
+        String kind = "unknown";
+        String id = "-";
 
-            String requestLine = reader.readLine();
-            if (requestLine == null || requestLine.isEmpty()) return;
-            String[] parts = requestLine.split(" ");
-            if (parts.length < 2) {
-                sendSimpleError(out, 400, "Bad Request", DEFAULT_ALLOWED_ORIGIN);
-                return;
-            }
-            String method = parts[0].toUpperCase(Locale.US);
-            String target = parts[1];
-
-            String rangeHeader = null;
-            String requestOrigin = null;
-            String line;
-            int headerCount = 0;
-            while ((line = reader.readLine()) != null && !line.isEmpty() && headerCount++ < 64) {
-                int colon = line.indexOf(':');
-                if (colon > 0) {
-                    String name = line.substring(0, colon).trim().toLowerCase(Locale.US);
-                    String val = line.substring(colon + 1).trim();
-                    if ("range".equals(name)) {
-                        rangeHeader = val;
-                    } else if ("origin".equals(name)) {
-                        requestOrigin = val;
-                    }
-                }
-            }
-            String allowOrigin = resolveAllowedOrigin(requestOrigin);
-
+        try {
             if ("OPTIONS".equals(method)) {
-                sendHeaders(out, 204, "No Content", null, 0, null, null, "bytes", allowOrigin);
-                out.flush();
-                return;
+                Map<String, String> headers = baseHeaders(0, "bytes", null, "no-store");
+                headers.put("Allow", "GET, HEAD, OPTIONS");
+                return new WebResourceResponse("text/plain", null, 200, "OK", headers, emptyStream());
             }
             if (!"GET".equals(method) && !"HEAD".equals(method)) {
-                sendSimpleError(out, 405, "Method Not Allowed", allowOrigin);
-                return;
-            }
-
-            boolean headOnly = "HEAD".equals(method);
-            String path = target;
-            String query = "";
-            int qIdx = target.indexOf('?');
-            if (qIdx >= 0) {
-                path = target.substring(0, qIdx);
-                query = target.substring(qIdx + 1);
-            }
-
-            String token = extractQueryParam(query, "token");
-            if (!constantTimeTokenMatches(token)) {
-                sendSimpleError(out, 403, "Forbidden", allowOrigin);
-                return;
+                recordLog(kind, id, method, rangeHeader, 405, "text/plain", 0, "reject", "Method Not Allowed");
+                return errorResponse(405, "Method Not Allowed", "method");
             }
 
             Matcher routeMatcher = ROUTE_PATTERN.matcher(path);
             if (!routeMatcher.matches()) {
-                sendSimpleError(out, 404, "Not Found", allowOrigin);
-                return;
+                recordLog(kind, id, method, rangeHeader, 404, "text/plain", 0, "reject", "Invalid route");
+                return errorResponse(404, "Not Found", "route");
             }
-            String kind = routeMatcher.group(1);
-            String id = routeMatcher.group(2);
+            kind = routeMatcher.group(1);
+            id = routeMatcher.group(2);
+            if ("media".equals(kind)) {
+                totalMediaRequests.incrementAndGet();
+            } else {
+                totalThumbRequests.incrementAndGet();
+            }
+
+            String token = url.getQueryParameter("token");
+            if (!constantTimeTokenMatches(token)) {
+                recordLog(kind, id, method, rangeHeader, 403, "text/plain", 0, "reject", "Token mismatch");
+                return errorResponse(403, "Forbidden", "token");
+            }
+
+            boolean headOnly = "HEAD".equals(method);
 
             FileTarget nativeTarget = nativeFiles.get(id);
             if (nativeTarget != null) {
                 if ("thumb".equals(kind)) {
-                    serveFileThumbnail(out, nativeTarget.thumbFile, headOnly, allowOrigin);
-                } else {
-                    serveLocalFile(out, nativeTarget.mediaFile, nativeTarget.mimeType, rangeHeader, headOnly, allowOrigin);
+                    return serveNativeThumbnail(id, nativeTarget, headOnly, rangeHeader);
                 }
-                return;
+                return serveLocalFile("media", id, method, rangeHeader, nativeTarget.mediaFile, nativeTarget.mimeType, headOnly, "native");
             }
 
             WallpaperFolderScanner.ScannedEntry folderEntry = folderEntries.get(id);
             if (folderEntry == null) {
-                sendSimpleError(out, 404, "Not Found", allowOrigin);
-                return;
+                recordLog(kind, id, method, rangeHeader, 404, "text/plain", 0, "miss", "Entry not registered");
+                return errorResponse(404, "Not Found", "missing");
             }
 
+            FileTarget override = folderTranscodeOverrides.get(id);
             if ("thumb".equals(kind)) {
-                serveFolderThumbnail(out, folderEntry, headOnly, allowOrigin);
-            } else {
-                File override = folderTranscodeOverrides.get(id);
-                if (override != null && override.exists() && override.length() > 0) {
-                    serveLocalFile(out, override, "video/mp4", rangeHeader, headOnly, allowOrigin);
-                } else {
-                    serveFolderMedia(out, folderEntry, rangeHeader, headOnly, allowOrigin);
-                }
+                File overrideFile = (override != null && override.mediaFile != null && override.mediaFile.exists() && override.mediaFile.length() > 0)
+                    ? override.mediaFile
+                    : null;
+                return serveFolderThumbnail(id, folderEntry, overrideFile, headOnly, rangeHeader);
             }
-        } catch (IOException ignored) {
-            // 客户端寻址取消或切走页面产生的连接断开属正常现象
-        } catch (Throwable ignored) {
-            // 保护后台线程不被单次异常中断
+
+            if (override != null && override.mediaFile != null && override.mediaFile.exists() && override.mediaFile.length() > 0) {
+                return serveLocalFile("media", id, method, rangeHeader, override.mediaFile, override.mimeType, headOnly, "transcode-cache");
+            }
+            return serveFolderMedia(id, method, rangeHeader, folderEntry, headOnly);
+        } catch (Throwable t) {
+            String note = t.getClass().getSimpleName() + ": " + (t.getMessage() != null ? t.getMessage() : "");
+            recordLog(kind, id, method, rangeHeader, 500, "text/plain", 0, "error", note);
+            return errorResponse(500, "Internal Error", note);
         }
     }
 
-    private void serveFileThumbnail(OutputStream out, File thumb, boolean headOnly, String allowOrigin)
-        throws IOException {
+    private WebResourceResponse serveNativeThumbnail(
+        String id,
+        FileTarget target,
+        boolean headOnly,
+        String rangeHeader
+    ) {
+        File thumb = target.thumbFile;
+        if ((thumb == null || !thumb.exists() || thumb.length() <= 0) && "video".equals(target.mediaKind)) {
+            thumb = WallpaperFolderScanner.getOrCreateVideoThumbnailFromFile(appContext, id, target.mediaFile);
+        }
+        return serveThumbnailFile(id, thumb, headOnly, rangeHeader, "native-thumb");
+    }
+
+    private WebResourceResponse serveFolderThumbnail(
+        String id,
+        WallpaperFolderScanner.ScannedEntry entry,
+        File transcodedOverride,
+        boolean headOnly,
+        String rangeHeader
+    ) {
+        File thumb = WallpaperFolderScanner.getOrCreateThumbnail(appContext, entry, transcodedOverride);
+        String src = transcodedOverride != null ? "folder-thumb-tx" : "folder-thumb";
+        return serveThumbnailFile(id, thumb, headOnly, rangeHeader, src);
+    }
+
+    private WebResourceResponse serveThumbnailFile(
+        String id,
+        File thumb,
+        boolean headOnly,
+        String rangeHeader,
+        String sourceKind
+    ) {
         if (thumb == null || !thumb.exists() || thumb.length() <= 0) {
-            sendSimpleError(out, 404, "No Thumbnail", allowOrigin);
-            return;
+            recordLog("thumb", id, headOnly ? "HEAD" : "GET", rangeHeader, 404, "image/jpeg", 0, sourceKind, "No thumbnail");
+            return errorResponse(404, "No Thumbnail", "no-thumb");
         }
         long length = thumb.length();
-        sendHeaders(out, 200, "OK", "image/jpeg", length, null, "private, max-age=300", "bytes", allowOrigin);
-        if (!headOnly) {
-            try (FileInputStream fis = new FileInputStream(thumb)) {
-                copyRange(fis, out, length);
-            }
+        try {
+            InputStream stream = headOnly ? emptyStream() : new BoundedRandomAccessInputStream(thumb, 0L, length);
+            Map<String, String> headers = baseHeaders(length, "bytes", null, "private, max-age=300");
+            recordLog("thumb", id, headOnly ? "HEAD" : "GET", rangeHeader, 200, "image/jpeg", length, sourceKind, "ok");
+            return new WebResourceResponse("image/jpeg", null, 200, "OK", headers, stream);
+        } catch (IOException e) {
+            recordLog("thumb", id, headOnly ? "HEAD" : "GET", rangeHeader, 500, "text/plain", 0, sourceKind, e.getMessage());
+            return errorResponse(500, "Thumb Read Failed", e.getMessage());
         }
-        out.flush();
     }
 
-    private void serveFolderThumbnail(
-        OutputStream out,
-        WallpaperFolderScanner.ScannedEntry entry,
-        boolean headOnly,
-        String allowOrigin
-    ) throws IOException {
-        File thumb = WallpaperFolderScanner.getOrCreateThumbnail(appContext, entry);
-        serveFileThumbnail(out, thumb, headOnly, allowOrigin);
-    }
-
-    private void serveLocalFile(
-        OutputStream out,
+    private WebResourceResponse serveLocalFile(
+        String kind,
+        String id,
+        String method,
+        String rangeHeader,
         File file,
         String mimeType,
-        String rangeHeader,
         boolean headOnly,
-        String allowOrigin
+        String sourceKind
     ) throws IOException {
         if (file == null || !file.exists() || file.length() <= 0) {
-            sendSimpleError(out, 404, "File Unavailable", allowOrigin);
-            return;
+            recordLog(kind, id, method, rangeHeader, 404, mimeType, 0, sourceKind, "File unavailable");
+            return errorResponse(404, "File Unavailable", "missing-file");
         }
         long totalLength = file.length();
-        if (rangeHeader != null) {
+        if (rangeHeader != null && !rangeHeader.isEmpty()) {
             long[] bounds = parseRange(rangeHeader, totalLength);
             if (bounds == null) {
-                sendRangeError(out, totalLength, allowOrigin);
-                return;
+                Map<String, String> headers = baseHeaders(0, "bytes", "bytes */" + totalLength, "no-store");
+                recordLog(kind, id, method, rangeHeader, 416, mimeType, 0, sourceKind, "Range not satisfiable");
+                return new WebResourceResponse("text/plain", null, 416, "Range Not Satisfiable", headers, emptyStream());
             }
             long start = bounds[0];
             long end = bounds[1];
             long contentLen = end - start + 1;
             String contentRange = "bytes " + start + "-" + end + "/" + totalLength;
-            sendHeaders(out, 206, "Partial Content", mimeType, contentLen, contentRange, "no-store", "bytes", allowOrigin);
-            if (!headOnly) {
-                try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
-                    raf.seek(start);
-                    copyRandomAccessRange(raf, out, contentLen);
-                }
-            }
-            out.flush();
-            return;
+            InputStream stream = headOnly ? emptyStream() : new BoundedRandomAccessInputStream(file, start, contentLen);
+            Map<String, String> headers = baseHeaders(contentLen, "bytes", contentRange, "no-store");
+            recordLog(kind, id, method, rangeHeader, 206, mimeType, contentLen, sourceKind, "ok");
+            return new WebResourceResponse(mimeType, null, 206, "Partial Content", headers, stream);
         }
-        sendHeaders(out, 200, "OK", mimeType, totalLength, null, "no-store", "bytes", allowOrigin);
-        if (!headOnly) {
-            try (FileInputStream fis = new FileInputStream(file)) {
-                copyRange(fis, out, totalLength);
-            }
-        }
-        out.flush();
+
+        InputStream stream = headOnly ? emptyStream() : new BoundedRandomAccessInputStream(file, 0L, totalLength);
+        Map<String, String> headers = baseHeaders(totalLength, "bytes", null, "no-store");
+        recordLog(kind, id, method, rangeHeader, 200, mimeType, totalLength, sourceKind, "ok");
+        return new WebResourceResponse(mimeType, null, 200, "OK", headers, stream);
     }
 
-    private void serveFolderMedia(
-        OutputStream out,
-        WallpaperFolderScanner.ScannedEntry entry,
+    private WebResourceResponse serveFolderMedia(
+        String id,
+        String method,
         String rangeHeader,
-        boolean headOnly,
-        String allowOrigin
+        WallpaperFolderScanner.ScannedEntry entry,
+        boolean headOnly
     ) throws IOException {
+        long fileTotal = -1L;
         try (AssetFileDescriptor afd = appContext.getContentResolver().openAssetFileDescriptor(entry.mediaUri, "r")) {
             if (afd == null) {
-                sendSimpleError(out, 404, "File Unavailable", allowOrigin);
-                return;
+                recordLog("media", id, method, rangeHeader, 404, entry.mimeType, 0, "folder-saf", "AFD null");
+                return errorResponse(404, "File Unavailable", "afd-null");
             }
-            long fileTotal = afd.getLength();
+            fileTotal = afd.getLength();
             if (fileTotal < 0) {
                 ParcelFileDescriptor pfd = afd.getParcelFileDescriptor();
                 if (pfd != null) fileTotal = pfd.getStatSize();
             }
-            long baseSlice = Math.max(0L, entry.sliceOffset);
-            long totalLength;
-            if (entry.sliceLength > 0) {
-                totalLength = (fileTotal > 0)
-                    ? Math.min(entry.sliceLength, Math.max(0L, fileTotal - baseSlice))
-                    : entry.sliceLength;
+        }
+
+        long baseSlice = Math.max(0L, entry.sliceOffset);
+        long totalLength;
+        if (entry.sliceLength > 0) {
+            totalLength = (fileTotal > 0)
+                ? Math.min(entry.sliceLength, Math.max(0L, fileTotal - baseSlice))
+                : entry.sliceLength;
+        } else {
+            totalLength = fileTotal >= 0 ? fileTotal : (entry.sizeBytes > 0 ? entry.sizeBytes : -1L);
+        }
+
+        String srcKind = entry.sliceLength > 0 ? "folder-mpkg-slice" : "folder-saf";
+        if (rangeHeader != null && !rangeHeader.isEmpty() && totalLength > 0) {
+            long[] bounds = parseRange(rangeHeader, totalLength);
+            if (bounds == null) {
+                Map<String, String> headers = baseHeaders(0, "bytes", "bytes */" + totalLength, "no-store");
+                recordLog("media", id, method, rangeHeader, 416, entry.mimeType, 0, srcKind, "Range not satisfiable");
+                return new WebResourceResponse("text/plain", null, 416, "Range Not Satisfiable", headers, emptyStream());
+            }
+            long start = bounds[0];
+            long end = bounds[1];
+            long contentLen = end - start + 1;
+            String contentRange = "bytes " + start + "-" + end + "/" + totalLength;
+            InputStream stream = headOnly
+                ? emptyStream()
+                : new BoundedAfdInputStream(appContext, entry.mediaUri, baseSlice + start, contentLen);
+            Map<String, String> headers = baseHeaders(contentLen, "bytes", contentRange, "no-store");
+            recordLog("media", id, method, rangeHeader, 206, entry.mimeType, contentLen, srcKind, "ok");
+            return new WebResourceResponse(entry.mimeType, null, 206, "Partial Content", headers, stream);
+        }
+
+        String acceptRanges = totalLength > 0 ? "bytes" : "none";
+        InputStream stream = headOnly
+            ? emptyStream()
+            : new BoundedAfdInputStream(appContext, entry.mediaUri, baseSlice, totalLength);
+        Map<String, String> headers = baseHeaders(totalLength, acceptRanges, null, "no-store");
+        recordLog("media", id, method, rangeHeader, 200, entry.mimeType, totalLength, srcKind, "ok");
+        return new WebResourceResponse(entry.mimeType, null, 200, "OK", headers, stream);
+    }
+
+    public String formatDiagnosticsSummary() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("拦截模式: 同源 HTTPS 进程内拦截 (https://localhost/__swb_media__/)\n");
+        sb.append("已注册资源: folder=").append(folderEntries.size())
+            .append(", overrides=").append(folderTranscodeOverrides.size())
+            .append(", native=").append(nativeFiles.size()).append('\n');
+        sb.append("累计请求: media=").append(totalMediaRequests.get())
+            .append(", thumb=").append(totalThumbRequests.get())
+            .append(", errors=").append(errorResponses.get()).append('\n');
+        synchronized (recentLogs) {
+            if (recentLogs.isEmpty()) {
+                sb.append("（尚未收到任何 /__swb_media__/ 请求）\n");
             } else {
-                totalLength = fileTotal >= 0 ? fileTotal : (entry.sizeBytes > 0 ? entry.sizeBytes : -1L);
-            }
-
-            if (rangeHeader != null && totalLength > 0) {
-                long[] bounds = parseRange(rangeHeader, totalLength);
-                if (bounds == null) {
-                    sendRangeError(out, totalLength, allowOrigin);
-                    return;
-                }
-                long start = bounds[0];
-                long end = bounds[1];
-                long contentLen = end - start + 1;
-                String contentRange = "bytes " + start + "-" + end + "/" + totalLength;
-                sendHeaders(out, 206, "Partial Content", entry.mimeType, contentLen, contentRange, "no-store", "bytes", allowOrigin);
-                if (!headOnly) {
-                    streamFromAfd(afd, baseSlice + start, contentLen, out);
-                }
-                out.flush();
-                return;
-            }
-
-            String acceptRanges = totalLength > 0 ? "bytes" : "none";
-            sendHeaders(out, 200, "OK", entry.mimeType, totalLength >= 0 ? totalLength : -1, null, "no-store", acceptRanges, allowOrigin);
-            if (!headOnly) {
-                if (totalLength >= 0) {
-                    streamFromAfd(afd, baseSlice, totalLength, out);
-                } else {
-                    try (InputStream in = afd.createInputStream()) {
-                        if (baseSlice > 0) skipFully(in, baseSlice);
-                        copyAll(in, out);
-                    }
+                for (String line : recentLogs) {
+                    sb.append("- ").append(line).append('\n');
                 }
             }
-            out.flush();
         }
+        return sb.toString();
     }
 
-    private void streamFromAfd(AssetFileDescriptor afd, long start, long length, OutputStream out)
-        throws IOException {
-        FileInputStream fis = afd.createInputStream();
-        try {
-            if (start > 0) {
-                boolean seeked = false;
-                try {
-                    FileChannel ch = fis.getChannel();
-                    long base = Math.max(0L, afd.getStartOffset());
-                    ch.position(base + start);
-                    seeked = true;
-                } catch (IOException ignored) {
-                    seeked = false;
-                }
-                if (!seeked) skipFully(fis, start);
+    private void recordLog(
+        String kind,
+        String id,
+        String method,
+        String rangeHeader,
+        int statusCode,
+        String mimeType,
+        long contentLength,
+        String sourceKind,
+        String note
+    ) {
+        if (statusCode >= 400) {
+            errorResponses.incrementAndGet();
+        }
+        String ts = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
+        String shortId = id != null && id.length() > 14 ? id.substring(0, 14) + "…" : id;
+        String line = ts + " " + method + " /" + kind + "/" + shortId
+            + " [" + sourceKind + "]"
+            + (rangeHeader != null && !rangeHeader.isEmpty() ? " Range=" + rangeHeader : "")
+            + " -> " + statusCode
+            + " " + (mimeType != null ? mimeType : "-")
+            + " len=" + contentLength
+            + (note != null && !note.isEmpty() && !"ok".equals(note) ? " (" + note + ")" : "");
+        synchronized (recentLogs) {
+            if (recentLogs.size() >= MAX_DIAG_LOGS) {
+                recentLogs.removeFirst();
             }
-            copyRange(fis, out, length);
-        } finally {
-            fis.close();
+            recentLogs.addLast(line);
         }
     }
 
-    private static void skipFully(InputStream in, long bytes) throws IOException {
-        long remaining = bytes;
-        byte[] discard = new byte[Math.min(COPY_BUF_SIZE, 16384)];
-        while (remaining > 0) {
-            long skipped = in.skip(remaining);
-            if (skipped > 0) {
-                remaining -= skipped;
-            } else {
-                int r = in.read(discard, 0, (int) Math.min(discard.length, remaining));
-                if (r < 0) break;
-                remaining -= r;
+    private static Map<String, String> baseHeaders(
+        long contentLength,
+        String acceptRanges,
+        String contentRange,
+        String cacheControl
+    ) {
+        Map<String, String> h = new HashMap<>();
+        h.put("Accept-Ranges", acceptRanges);
+        h.put("X-Content-Type-Options", "nosniff");
+        if (contentLength >= 0) {
+            h.put("Content-Length", String.valueOf(contentLength));
+        }
+        if (contentRange != null) {
+            h.put("Content-Range", contentRange);
+        }
+        if (cacheControl != null) {
+            h.put("Cache-Control", cacheControl);
+        }
+        return h;
+    }
+
+    private static WebResourceResponse errorResponse(int code, String reason, String body) {
+        byte[] bytes = (body != null ? body : reason).getBytes(StandardCharsets.UTF_8);
+        Map<String, String> headers = baseHeaders(bytes.length, "none", null, "no-store");
+        return new WebResourceResponse("text/plain", "UTF-8", code, reason, headers, new ByteArrayInputStream(bytes));
+    }
+
+    private static InputStream emptyStream() {
+        return new ByteArrayInputStream(new byte[0]);
+    }
+
+    private static String getHeaderIgnoreCase(Map<String, String> headers, String lowerName) {
+        if (headers == null || headers.isEmpty()) return null;
+        for (Map.Entry<String, String> e : headers.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(lowerName)) {
+                return e.getValue();
             }
         }
-    }
-
-    private static void copyRange(InputStream in, OutputStream out, long length) throws IOException {
-        byte[] buf = new byte[COPY_BUF_SIZE];
-        long remaining = length;
-        while (remaining > 0) {
-            int toRead = (int) Math.min(buf.length, remaining);
-            int n = in.read(buf, 0, toRead);
-            if (n < 0) break;
-            out.write(buf, 0, n);
-            remaining -= n;
-        }
-    }
-
-    private static void copyRandomAccessRange(RandomAccessFile raf, OutputStream out, long length) throws IOException {
-        byte[] buf = new byte[COPY_BUF_SIZE];
-        long remaining = length;
-        while (remaining > 0) {
-            int toRead = (int) Math.min(buf.length, remaining);
-            int n = raf.read(buf, 0, toRead);
-            if (n < 0) break;
-            out.write(buf, 0, n);
-            remaining -= n;
-        }
-    }
-
-    private static void copyAll(InputStream in, OutputStream out) throws IOException {
-        byte[] buf = new byte[COPY_BUF_SIZE];
-        int n;
-        while ((n = in.read(buf)) >= 0) {
-            out.write(buf, 0, n);
-        }
+        return null;
     }
 
     private static long[] parseRange(String header, long total) {
@@ -486,13 +524,6 @@ public final class LocalMediaStreamServer {
         }
     }
 
-    private static String resolveAllowedOrigin(String requestOrigin) {
-        if (requestOrigin != null && ORIGIN_ALLOW_PATTERN.matcher(requestOrigin.trim()).matches()) {
-            return requestOrigin.trim();
-        }
-        return DEFAULT_ALLOWED_ORIGIN;
-    }
-
     private boolean constantTimeTokenMatches(String supplied) {
         if (supplied == null || supplied.length() != sessionToken.length()) return false;
         return MessageDigest.isEqual(
@@ -501,86 +532,146 @@ public final class LocalMediaStreamServer {
         );
     }
 
-    private static String extractQueryParam(String query, String key) {
-        if (query == null || query.isEmpty()) return null;
-        String prefix = key + "=";
-        for (String pair : query.split("&")) {
-            if (pair.startsWith(prefix)) {
-                return pair.substring(prefix.length());
-            }
-        }
-        return null;
-    }
+    /** 基于 RandomAccessFile 的有界输入流，close() 时安全释放文件句柄 */
+    private static final class BoundedRandomAccessInputStream extends InputStream {
+        private final RandomAccessFile raf;
+        private long remaining;
+        private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    private static void sendHeaders(
-        OutputStream out,
-        int code,
-        String reason,
-        String contentType,
-        long contentLength,
-        String contentRange,
-        String cacheControl,
-        String acceptRanges,
-        String allowOrigin
-    ) throws IOException {
-        StringBuilder sb = new StringBuilder();
-        sb.append("HTTP/1.1 ").append(code).append(' ').append(reason).append("\r\n");
-        sb.append("Access-Control-Allow-Origin: ").append(allowOrigin).append("\r\n");
-        sb.append("Vary: Origin\r\n");
-        sb.append("X-Content-Type-Options: nosniff\r\n");
-        if (contentType != null) {
-            sb.append("Content-Type: ").append(contentType).append("\r\n");
-        }
-        if (contentLength >= 0) {
-            sb.append("Content-Length: ").append(contentLength).append("\r\n");
-        }
-        sb.append("Accept-Ranges: ").append(acceptRanges).append("\r\n");
-        if (contentRange != null) {
-            sb.append("Content-Range: ").append(contentRange).append("\r\n");
-        }
-        if (cacheControl != null) {
-            sb.append("Cache-Control: ").append(cacheControl).append("\r\n");
-        }
-        sb.append("Connection: close\r\n\r\n");
-        out.write(sb.toString().getBytes(StandardCharsets.US_ASCII));
-    }
-
-    private static void sendRangeError(OutputStream out, long totalLength, String allowOrigin) throws IOException {
-        String errHeaders =
-            "HTTP/1.1 416 Range Not Satisfiable\r\n" +
-            "Access-Control-Allow-Origin: " + allowOrigin + "\r\n" +
-            "Vary: Origin\r\n" +
-            "Content-Range: bytes */" + totalLength + "\r\n" +
-            "Content-Length: 0\r\n" +
-            "X-Content-Type-Options: nosniff\r\n" +
-            "Connection: close\r\n\r\n";
-        out.write(errHeaders.getBytes(StandardCharsets.US_ASCII));
-        out.flush();
-    }
-
-    private static void sendSimpleError(OutputStream out, int code, String reason, String allowOrigin)
-        throws IOException {
-        sendHeaders(out, code, reason, "text/plain; charset=utf-8", 0, null, "no-store", "none", allowOrigin);
-        out.flush();
-    }
-
-    public synchronized void shutdown() {
-        running = false;
-        if (serverSocket != null) {
+        BoundedRandomAccessInputStream(File file, long start, long length) throws IOException {
+            this.raf = new RandomAccessFile(file, "r");
             try {
-                serverSocket.close();
-            } catch (IOException ignored) {
-                // ignore
+                if (start > 0) this.raf.seek(start);
+                this.remaining = Math.max(0L, length);
+            } catch (IOException e) {
+                this.raf.close();
+                throw e;
             }
-            serverSocket = null;
         }
-        if (acceptThread != null) {
-            acceptThread.interrupt();
-            acceptThread = null;
+
+        @Override
+        public int read() throws IOException {
+            if (closed.get() || remaining <= 0) return -1;
+            int b = raf.read();
+            if (b >= 0) remaining--;
+            return b;
         }
-        workerPool.shutdownNow();
-        folderEntries.clear();
-        nativeFiles.clear();
-        folderTranscodeOverrides.clear();
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (closed.get() || remaining <= 0) return -1;
+            int toRead = (int) Math.min(len, remaining);
+            int n = raf.read(b, off, toRead);
+            if (n > 0) remaining -= n;
+            return n;
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            if (closed.get() || n <= 0 || remaining <= 0) return 0L;
+            long toSkip = Math.min(n, remaining);
+            raf.seek(raf.getFilePointer() + toSkip);
+            remaining -= toSkip;
+            return toSkip;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (closed.compareAndSet(false, true)) {
+                raf.close();
+            }
+        }
+    }
+
+    /** 基于 AssetFileDescriptor 的有界输入流，close() 时同时释放 FileInputStream 与 AFD */
+    private static final class BoundedAfdInputStream extends InputStream {
+        private final AssetFileDescriptor afd;
+        private final FileInputStream fis;
+        private long remaining; // <0 表示读到 EOF
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+
+        BoundedAfdInputStream(Context ctx, Uri uri, long relStart, long length) throws IOException {
+            this.afd = ctx.getContentResolver().openAssetFileDescriptor(uri, "r");
+            if (this.afd == null) {
+                throw new IOException("无法打开 SAF 媒体描述符");
+            }
+            FileInputStream stream = null;
+            try {
+                stream = afd.createInputStream();
+                long base = Math.max(0L, afd.getStartOffset());
+                long offset = Math.max(0L, relStart);
+                if (offset > 0) {
+                    boolean seeked = false;
+                    try {
+                        FileChannel ch = stream.getChannel();
+                        ch.position(base + offset);
+                        seeked = true;
+                    } catch (IOException ignored) {
+                        seeked = false;
+                    }
+                    if (!seeked) skipFully(stream, offset);
+                }
+                this.fis = stream;
+                this.remaining = length;
+            } catch (IOException e) {
+                if (stream != null) {
+                    try { stream.close(); } catch (IOException ignored) {}
+                }
+                try { afd.close(); } catch (IOException ignored) {}
+                throw e;
+            }
+        }
+
+        private static void skipFully(InputStream in, long bytes) throws IOException {
+            long rem = bytes;
+            byte[] discard = new byte[16384];
+            while (rem > 0) {
+                long s = in.skip(rem);
+                if (s > 0) {
+                    rem -= s;
+                } else {
+                    int r = in.read(discard, 0, (int) Math.min(discard.length, rem));
+                    if (r < 0) break;
+                    rem -= r;
+                }
+            }
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (closed.get() || remaining == 0) return -1;
+            int b = fis.read();
+            if (b >= 0 && remaining > 0) remaining--;
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (closed.get() || remaining == 0) return -1;
+            int toRead = remaining > 0 ? (int) Math.min(len, remaining) : len;
+            int n = fis.read(b, off, toRead);
+            if (n > 0 && remaining > 0) remaining -= n;
+            return n;
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            if (closed.get() || n <= 0 || remaining == 0) return 0L;
+            long max = remaining > 0 ? Math.min(n, remaining) : n;
+            long s = fis.skip(max);
+            if (s > 0 && remaining > 0) remaining -= s;
+            return s;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (closed.compareAndSet(false, true)) {
+                try {
+                    fis.close();
+                } finally {
+                    afd.close();
+                }
+            }
+        }
     }
 }

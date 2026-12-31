@@ -11,11 +11,15 @@ import android.view.View;
 import android.view.ViewParent;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import com.studyworkbench.app.focus.FocusGuardPlugin;
 import com.studyworkbench.app.focus.FocusGuardService;
+import com.studyworkbench.app.wallpaper.LocalMediaStreamServer;
 import com.studyworkbench.app.wallpaper.WallpaperBridgePlugin;
 
 public class MainActivity extends BridgeActivity {
@@ -54,6 +58,20 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FocusGuardPlugin.class);
         registerPlugin(WallpaperBridgePlugin.class);
         super.onCreate(savedInstanceState);
+
+        if (this.bridge != null) {
+            this.bridge.setWebViewClient(new BridgeWebViewClient(this.bridge) {
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    WebResourceResponse intercepted =
+                        LocalMediaStreamServer.getInstance(MainActivity.this).interceptRequest(request);
+                    if (intercepted != null) {
+                        return intercepted;
+                    }
+                    return super.shouldInterceptRequest(view, request);
+                }
+            });
+        }
 
         applyWallpaperWindowState(appliedPassthrough, lastDarkHint);
     }

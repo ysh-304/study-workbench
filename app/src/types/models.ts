@@ -84,6 +84,8 @@ export type TranscodePhase =
   | 'cancelled'
   | 'error';
 
+export type TranscodeTargetFormat = 'mp4' | 'webm';
+
 export interface TranscodeProgressEvent {
   id: string;
   phase: TranscodePhase;

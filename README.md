@@ -5,7 +5,7 @@
 ## 核心特性
 
 - **可插拔模块与 12 列自定义 Bento 首页**：自由开关并重排「沉浸自习室 / 待办与科目 / 知识笔记 / 打卡热力图」，首页卡片支持显隐、排序、半宽/全宽与 1/2 格高度切换。
-- **全局动态壁纸中心与自适应液态玻璃（Liquid Glass）**：统一收口 6 款内置轻量微光壁纸、本地壁纸导入（Android 端直存私有仓库 `filesDir/wallpapers/`，绕开 IndexedDB 80 MB 上限；转码运行于独立 `:transcoder` 子进程，优先 **AndroidX Media3 Transformer** 硬件转码，失败自动降级至精简 16KB 页对齐 **FFmpeg `libx264`** 软解兜底并限制线程/内存峰值，带实时进度条与取消按钮；Web 预览端通过 `core/mpkgParser.ts` 与 IndexedDB 降级支持）、Android 公共文件夹 3 层 SAF 扫描（零复制切片解析 `.mpkg`/`.pkg` 与 PC Steam Workshop 目录，内置 `127.0.0.1` + Token + `HTTP 206` Range 本地流服务；播放失败仅弹出带真实错误码的非阻塞操作浮卡供用户主动「转码修复 / 恢复纯色壁纸 / 暂不处理」，严禁冷启动静默自动转码并内置崩溃熔断器与异常诊断日志）；全局壁纸与自习室独立壁纸统一复用原生资产模型，保留 WebView `<video>` 渲染确保跟随浅色/深色主题的液态玻璃毛玻璃模糊效果完整可用。
+- **全局动态壁纸中心与自适应液态玻璃（Liquid Glass）**：统一收口 6 款内置轻量微光壁纸、本地壁纸导入（Android 端直存私有仓库 `filesDir/wallpapers/`，绕开 IndexedDB 80 MB 上限；转码运行于独立 `:transcoder` 子进程，优先 **AndroidX Media3 Transformer** 硬件转码，失败自动降级至精简 16KB 页对齐 **FFmpeg `libx264`** 软解兜底并限制线程/内存峰值，带实时进度条与取消按钮；Web 预览端通过 `core/mpkgParser.ts` 与 IndexedDB 降级支持）、Android 公共文件夹 3 层 SAF 扫描（零复制切片解析 `.mpkg`/`.pkg` 与 PC Steam Workshop 目录，通过同源 HTTPS 进程内拦截 `https://localhost/__swb_media__/` 提供 `HTTP 206` Range 流与缩略图，消除 Mixed Content / 本地端口问题；缩略图优先从已转码视频抽帧；播放失败时弹出带真实错误码、WebView `canPlayType()` 与 `Range(0-63)` 探测结果的操作浮卡，支持「转码修复 / 强制 FFmpeg 重转 / 转为 WebM / 恢复纯色壁纸 / 暂不处理」，严禁冷启动静默自动转码并内置崩溃熔断器与异常诊断日志）；全局壁纸与自习室独立壁纸统一复用原生资产模型，保留 WebView `<video>` 渲染确保跟随浅色/深色主题的液态玻璃毛玻璃模糊效果完整可用。
 - **模块化分层与冷启动优化**：前端状态拆分为 UI/Toast 导航、主题/壁纸（转码进度独立订阅）与学习数据三层 Context；存储统计异步化并计入原生壁纸空间，IndexedDB 大媒体冷启动按需加载，非首屏重型模块与弹窗采用 `React.lazy` 按需分包。
 - **沉浸自习室**：支持「跟随全局壁纸」或独立覆盖 6 款程序化书房场景 + Canvas 氛围微粒（飘雪 / 樱瓣 / 细雨 / 光尘 / 星芒）+ Web Audio 合成 6 款自然白噪音（默认静音），支持导入本地图片/视频壁纸与音频、切后台自动暂停省电、自定义背景压暗及 HUD 位置/显隐。
 - **Android 原生强制锁机与允许应用白名单**：
