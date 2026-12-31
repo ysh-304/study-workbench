@@ -1,8 +1,8 @@
 {
-    "version":  "0.5.1",
+    "version":  "0.5.2",
     "publishedAt":  "2026-12-31",
-    "notes":  "1. 紧急修复 v0.5.0 冷启动秒闪退死循环：彻底禁止 \u003cvideo onError\u003e 静默自动拉起 FFmpeg，改为保留错误码的非阻塞操作浮卡（转码修复 / 恢复纯色壁纸 / 暂不处理）并新增持久化崩溃熔断器（覆盖安装即自动清扫残留并回退纯色，学习数据 100% 保留）\n2. 将转码彻底隔离至独立 :transcoder 子进程（Messenger IPC + 监听子进程断连/死亡，即使原生崩溃或内存超限主进程也绝不闪退），全链路升级捕获 Throwable\n3. 升级双引擎转码策略：优先 AndroidX Media3 硬件转码，失败自动降级至精简 16KB 页对齐 FFmpeg (lts-16kb:6.1.7，含 libx264，限线程/内存)，包体大幅瘦身，新增磁盘空间与视频容器魔数预检\n4. 内置真机闪退与异常诊断采集（UncaughtExceptionHandler + Android 11+ ApplicationExitInfo），设置页新增「查看异常诊断 / 一键复制日志」",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.5.1/StudyWorkbench-v0.5.1.apk",
-    "apkSha256":  "23990165b1e47e925b061c5e4563923a72994de37424d10065b31c2b7bb2446a",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.5.1"
+    "notes":  "1. 淘汰跨协议 http://127.0.0.1 本地流端口，改为同源 HTTPS 进程内拦截（BridgeWebViewClient 拦截 https://localhost/__swb_media__/），彻底规避 Android WebView Mixed Content 自动升级/私有网络拦截导致的缩略图空白与 Format error\n2. 修复缩略图抽帧链路：已转码视频优先从干净的转码缓存文件抽帧，重转后自动清理旧缩略图并带版本号强制刷新预览\n3. 升级转码兼容底线并新增 WebM 兜底：H.264 改为兼容最广的 Main@4.0；解除「已优化」无法重转死锁，支持「强制 FFmpeg 重转」与「转为 WebM」(libvpx VP8) 一键切换\n4. 补全前端 WebView 媒体实时探针（UA、canPlayType 与 Range 0-63 状态码/魔数 Hex）及原生 /__swb_media__/ 请求诊断日志",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.5.2/StudyWorkbench-v0.5.2.apk",
+    "apkSha256":  "7d2ca6b6ec67c377b6e003bae8bc51b60190a67e45645fecbafaf627480277b3",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.5.2"
 }
