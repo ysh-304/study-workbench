@@ -17,6 +17,8 @@ describe('musicPlayer core helpers', () => {
       playMode: 'order',
       localVolume: 0.8,
       windowPos: null,
+      preferredExternalPackage: '',
+      preferredExternalAppName: '',
     });
     expect(
       normalizeMusicPlayerSettings({
@@ -25,6 +27,8 @@ describe('musicPlayer core helpers', () => {
         playMode: 'shuffle',
         localVolume: 1.5,
         windowPos: { x: 40.4, y: 120.7 },
+        preferredExternalPackage: ' com.netease.cloudmusic ',
+        preferredExternalAppName: ' 网易云音乐 ',
       }),
     ).toEqual({
       windowMode: 'expanded',
@@ -32,6 +36,8 @@ describe('musicPlayer core helpers', () => {
       playMode: 'shuffle',
       localVolume: 1,
       windowPos: { x: 40, y: 121 },
+      preferredExternalPackage: 'com.netease.cloudmusic',
+      preferredExternalAppName: '网易云音乐',
     });
   });
 

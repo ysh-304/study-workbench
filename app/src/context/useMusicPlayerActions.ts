@@ -6,6 +6,7 @@ import { isNativePlatform } from '../native/platform';
 import type {
   AllowedAppItem,
   ExternalMusicStatus,
+  InstalledMusicApp,
   LocalMusicPlaybackState,
   MusicFolderBinding,
   MusicPlayMode,
@@ -30,6 +31,8 @@ interface UseMusicPlayerActionsOptions {
   setLocalLoading: Dispatch<SetStateAction<boolean>>;
   setNativeState: Dispatch<SetStateAction<LocalMusicPlaybackState>>;
   setExternalStatus: Dispatch<SetStateAction<ExternalMusicStatus>>;
+  setInstalledMusicApps: Dispatch<SetStateAction<InstalledMusicApp[]>>;
+  resolveWakeTargetPackage: () => string;
 }
 
 /** 封装双源音乐播放器的曲库管理、播控与锁机白名单守卫跳转动作 */
@@ -47,6 +50,8 @@ export function useMusicPlayerActions({
   setLocalLoading,
   setNativeState,
   setExternalStatus,
+  setInstalledMusicApps,
+  resolveWakeTargetPackage,
 }: UseMusicPlayerActionsOptions) {
   const pickMusicFolder = useCallback(async () => {
     if (!nativeSupported) {
@@ -214,6 +219,24 @@ export function useMusicPlayerActions({
     [setExternalStatus],
   );
 
+  const refreshInstalledMusicApps = useCallback(async () => {
+    if (!nativeSupported) return;
+    const apps = await musicBridge.listInstalledMusicApps();
+    setInstalledMusicApps(apps);
+  }, [nativeSupported, setInstalledMusicApps]);
+
+  const wakeAndPlayExternal = useCallback(
+    async (isForceLockActive: boolean, allowedApps: AllowedAppItem[]) => {
+      if (!nativeSupported) return;
+      const targetPkg = resolveWakeTargetPackage();
+      const allowColdLaunchFallback =
+        Boolean(targetPkg) && canLaunchExternalMusicApp(targetPkg, isForceLockActive, allowedApps);
+      const next = await musicBridge.wakeAndPlayExternal(targetPkg, allowColdLaunchFallback);
+      setExternalStatus(next);
+    },
+    [nativeSupported, resolveWakeTargetPackage, setExternalStatus],
+  );
+
   const toggleActivePlayPause = useCallback(async () => {
     if (showingExt) await controlExternal('toggle');
     else await toggleLocalPlayPause();
@@ -268,6 +291,8 @@ export function useMusicPlayerActions({
     selectExternalSession,
     controlExternal,
     setSystemMusicVolume,
+    refreshInstalledMusicApps,
+    wakeAndPlayExternal,
     toggleActivePlayPause,
     skipActiveNext,
     skipActivePrev,

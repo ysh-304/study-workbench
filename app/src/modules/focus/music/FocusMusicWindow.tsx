@@ -193,6 +193,8 @@ export function FocusMusicWindow({
               </button>
             )}
             <MusicMiniBar
+              isForceLockActive={isForceLockActive}
+              allowedApps={allowedApps}
               onExpand={() => setWindowMode('expanded')}
               onHide={() => setWindowMode('hidden')}
             />

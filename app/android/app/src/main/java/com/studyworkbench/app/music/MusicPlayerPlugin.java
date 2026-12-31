@@ -26,6 +26,7 @@ public class MusicPlayerPlugin extends Plugin {
 
     private MusicLibraryManager libraryManager;
     private ExternalMediaSessionBridge externalBridge;
+    private ExternalMusicWakeController wakeController;
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "swb-music-io");
         t.setDaemon(true);
@@ -43,6 +44,9 @@ public class MusicPlayerPlugin extends Plugin {
         if (externalBridge == null) {
             externalBridge = new ExternalMediaSessionBridge(getContext(), status -> notifyListeners("externalStateChanged", status));
             externalBridge.startListening();
+        }
+        if (wakeController == null) {
+            wakeController = new ExternalMusicWakeController(getContext(), externalBridge);
         }
         MusicPlaybackService.setListener(state -> notifyListeners("localStateChanged", state));
     }
@@ -287,9 +291,37 @@ public class MusicPlayerPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    @PluginMethod
+    public void listInstalledMusicApps(PluginCall call) {
+        runAsync(call, "扫描已安装音乐软件失败", () -> {
+            JSObject ret = new JSObject();
+            ret.put("apps", wakeController.listInstalledMusicApps());
+            return ret;
+        });
+    }
+
+    @PluginMethod
+    public void wakeAndPlayExternal(PluginCall call) {
+        ensureComponents();
+        String pkg = call.getString("packageName", "");
+        boolean allowCold = Boolean.TRUE.equals(call.getBoolean("allowColdLaunchFallback", true));
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> wakeController.wakeAndPlay(pkg, allowCold, (phase, message, targetPkg) -> {
+            JSObject ev = new JSObject();
+            ev.put("phase", phase);
+            ev.put("message", message);
+            ev.put("packageName", targetPkg);
+            notifyListeners("externalWakeStateChanged", ev);
+        }));
+        call.resolve(externalBridge.getStatusSnapshot());
+    }
+
     @Override
     protected void handleOnDestroy() {
         MusicPlaybackService.setListener(null);
+        if (wakeController != null) {
+            wakeController.release();
+            wakeController = null;
+        }
         if (externalBridge != null) {
             externalBridge.release();
             externalBridge = null;

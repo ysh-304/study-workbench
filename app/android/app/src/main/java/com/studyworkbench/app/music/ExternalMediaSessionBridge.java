@@ -143,6 +143,47 @@ final class ExternalMediaSessionBridge {
         emitStatus();
     }
 
+    boolean hasActiveController(String packageName) {
+        if (packageName != null && !packageName.isEmpty()) {
+            return activeControllers.containsKey(packageName);
+        }
+        return !activeControllers.isEmpty();
+    }
+
+    boolean isPackagePlaying(String packageName) {
+        if (packageName != null && !packageName.isEmpty()) {
+            MediaController mc = activeControllers.get(packageName);
+            if (mc == null) return false;
+            PlaybackState st = mc.getPlaybackState();
+            return st != null && st.getState() == PlaybackState.STATE_PLAYING;
+        }
+        for (MediaController mc : activeControllers.values()) {
+            PlaybackState st = mc.getPlaybackState();
+            if (st != null && st.getState() == PlaybackState.STATE_PLAYING) return true;
+        }
+        return false;
+    }
+
+    boolean playPackageIfActive(String packageName) {
+        if (isNotificationListenerEnabled()) startListening();
+        MediaController mc = (packageName != null && !packageName.isEmpty())
+            ? activeControllers.get(packageName)
+            : resolveSelectedController();
+        if (mc == null) return false;
+        try {
+            if (packageName != null && !packageName.isEmpty()) selectedPackage = packageName;
+            mc.getTransportControls().play();
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    void refreshAndEmit() {
+        if (isNotificationListenerEnabled()) startListening();
+        emitStatus();
+    }
+
     boolean controlExternal(String action, long seekPositionMs) {
         if (isNotificationListenerEnabled()) {
             startListening();

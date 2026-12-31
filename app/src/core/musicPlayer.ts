@@ -13,6 +13,8 @@ export const DEFAULT_MUSIC_PLAYER_SETTINGS: MusicPlayerSettings = {
   playMode: 'order',
   localVolume: 0.8,
   windowPos: null,
+  preferredExternalPackage: '',
+  preferredExternalAppName: '',
 };
 
 export function normalizeMusicPlayerSettings(
@@ -42,7 +44,20 @@ export function normalizeMusicPlayerSettings(
     windowPos = { x: Math.round(raw.windowPos.x), y: Math.round(raw.windowPos.y) };
   }
 
-  return { windowMode, sourceMode, playMode, localVolume, windowPos };
+  const preferredExternalPackage =
+    typeof raw.preferredExternalPackage === 'string' ? raw.preferredExternalPackage.trim() : '';
+  const preferredExternalAppName =
+    typeof raw.preferredExternalAppName === 'string' ? raw.preferredExternalAppName.trim() : '';
+
+  return {
+    windowMode,
+    sourceMode,
+    playMode,
+    localVolume,
+    windowPos,
+    preferredExternalPackage,
+    preferredExternalAppName,
+  };
 }
 
 export function formatMusicTime(ms: number): string {

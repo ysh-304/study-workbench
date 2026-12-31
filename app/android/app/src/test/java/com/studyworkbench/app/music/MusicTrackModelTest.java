@@ -70,4 +70,25 @@ public class MusicTrackModelTest {
         assertEquals(180000L, t.durationMs);
         assertEquals("t1.jpg", t.coverFileName);
     }
+
+    @Test
+    public void identifiesKnownMusicPackagesAndSortsByPriority() {
+        assertTrue(MusicTrackModel.isKnownMusicPackage("com.netease.cloudmusic"));
+        assertTrue(MusicTrackModel.isKnownMusicPackage("com.tencent.qqmusicpad"));
+        assertTrue(MusicTrackModel.isKnownMusicPackage("com.android.bbkmusic"));
+        assertFalse(MusicTrackModel.isKnownMusicPackage("com.studyworkbench.app"));
+
+        assertTrue(MusicTrackModel.compareMusicAppPriority(
+            "com.netease.cloudmusic", "网易云音乐", false,
+            "com.example.other", "AAA", true
+        ) < 0);
+        assertTrue(MusicTrackModel.compareMusicAppPriority(
+            "com.example.browser", "ZZZ", true,
+            "com.example.button", "AAA", false
+        ) < 0);
+        assertTrue(MusicTrackModel.compareMusicAppPriority(
+            "com.example.a", "Apple", true,
+            "com.example.b", "Banana", true
+        ) < 0);
+    }
 }

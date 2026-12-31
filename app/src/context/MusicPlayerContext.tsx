@@ -22,6 +22,8 @@ import { addAppActiveListener } from '../native/platform';
 import type {
   ExternalMusicSession,
   ExternalMusicStatus,
+  ExternalWakeState,
+  InstalledMusicApp,
   LocalMusicPlaybackState,
   MusicFolderBinding,
   MusicPlayMode,
@@ -55,6 +57,10 @@ export interface MusicPlayerContextValue extends MusicActions {
   currentLocalTrack: MusicTrackItem | null;
   externalStatus: ExternalMusicStatus;
   activeExternalSession: ExternalMusicSession | null;
+  installedMusicApps: InstalledMusicApp[];
+  preferredExternalPackage: string;
+  preferredExternalAppName: string;
+  wakeState: ExternalWakeState | null;
   isAnyMusicPlaying: boolean;
   activeTitle: string;
   activeArtist: string;
@@ -62,6 +68,7 @@ export interface MusicPlayerContextValue extends MusicActions {
   setSourceMode: (mode: MusicSourceMode) => void;
   setWindowMode: (mode: MusicWindowMode) => void;
   setWindowPos: (pos: MusicWindowPosition | null) => void;
+  setPreferredExternalApp: (packageName: string, appName: string) => void;
 }
 
 const MusicPlayerContext = createContext<MusicPlayerContextValue | null>(null);
@@ -94,8 +101,11 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
   const [externalStatus, setExternalStatus] = useState<ExternalMusicStatus>(
     DEFAULT_EXTERNAL_MUSIC_STATUS,
   );
+  const [installedMusicApps, setInstalledMusicApps] = useState<InstalledMusicApp[]>([]);
+  const [wakeState, setWakeState] = useState<ExternalWakeState | null>(null);
   const [clock, setClock] = useState<MusicClockValue>({ positionMs: 0, durationMs: 0 });
   const prevNativePlayingRef = useRef(false);
+  const wakeClearTimerRef = useRef<number | null>(null);
 
   const webPlayer = useWebLocalAudioPlayer({
     enabled: !nativeSupported,
@@ -121,16 +131,18 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     if (!nativeSupported) return;
     let alive = true;
     const hydrate = async () => {
-      const [lib, pb, ext] = await Promise.all([
+      const [lib, pb, ext, apps] = await Promise.all([
         musicBridge.listLibrary(),
         musicBridge.getPlaybackState(),
         musicBridge.getExternalStatus(),
+        musicBridge.listInstalledMusicApps(),
       ]);
       if (!alive) return;
       setLocalFolders(lib.bindings);
       setNativeTracks(lib.tracks);
       setNativeState(pb);
       setExternalStatus(ext);
+      setInstalledMusicApps(apps);
       prevNativePlayingRef.current = pb.isPlaying;
     };
     void hydrate();
@@ -146,6 +158,20 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     const offExt = musicBridge.addExternalStateListener((next) => {
       if (alive) setExternalStatus(next);
     });
+    const offWake = musicBridge.addExternalWakeListener((ev) => {
+      if (!alive) return;
+      if (wakeClearTimerRef.current !== null) {
+        window.clearTimeout(wakeClearTimerRef.current);
+        wakeClearTimerRef.current = null;
+      }
+      setWakeState(ev);
+      if (ev.phase !== 'background-trying' && ev.phase !== 'cold-launching') {
+        wakeClearTimerRef.current = window.setTimeout(() => {
+          wakeClearTimerRef.current = null;
+          setWakeState(null);
+        }, 4200);
+      }
+    });
     const offActive = addAppActiveListener((isActive) => {
       if (!isActive || !alive) return;
       void musicBridge.getExternalStatus().then((s) => alive && setExternalStatus(s));
@@ -155,7 +181,12 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       alive = false;
       offLocal();
       offExt();
+      offWake();
       offActive();
+      if (wakeClearTimerRef.current !== null) {
+        window.clearTimeout(wakeClearTimerRef.current);
+        wakeClearTimerRef.current = null;
+      }
     };
   }, [nativeSupported]);
 
@@ -212,6 +243,18 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     (activeExternalSession.isPlaying ||
       (musicCfg.sourceMode === 'external' && !localState.isPlaying));
 
+  const preferredExternalPackage = musicCfg.preferredExternalPackage ?? '';
+  const preferredExternalAppName = musicCfg.preferredExternalAppName ?? '';
+
+  const resolveWakeTargetPackage = useCallback(
+    () =>
+      activeExternalSession?.packageName ||
+      preferredExternalPackage ||
+      installedMusicApps[0]?.packageName ||
+      '',
+    [activeExternalSession?.packageName, installedMusicApps, preferredExternalPackage],
+  );
+
   const actions = useMusicPlayerActions({
     nativeSupported,
     showingExt,
@@ -226,7 +269,16 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     setLocalLoading,
     setNativeState,
     setExternalStatus,
+    setInstalledMusicApps,
+    resolveWakeTargetPackage,
   });
+
+  const setPreferredExternalApp = useCallback(
+    (packageName: string, appName: string) => {
+      patchMusicSettings({ preferredExternalPackage: packageName, preferredExternalAppName: appName });
+    },
+    [patchMusicSettings],
+  );
 
   const activeTitle = showingExt
     ? activeExternalSession.title || activeExternalSession.appName
@@ -251,6 +303,10 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       currentLocalTrack,
       externalStatus,
       activeExternalSession,
+      installedMusicApps,
+      preferredExternalPackage,
+      preferredExternalAppName,
+      wakeState,
       isAnyMusicPlaying,
       activeTitle,
       activeArtist,
@@ -258,6 +314,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       setSourceMode: (sourceMode) => patchMusicSettings({ sourceMode }),
       setWindowMode: (windowMode) => patchMusicSettings({ windowMode }),
       setWindowPos: (windowPos) => patchMusicSettings({ windowPos }),
+      setPreferredExternalApp,
       ...actions,
     }),
     [
@@ -268,6 +325,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       activeTitle,
       currentLocalTrack,
       externalStatus,
+      installedMusicApps,
       isAnyMusicPlaying,
       localFolders,
       localLoading,
@@ -278,6 +336,10 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       musicCfg.windowPos,
       nativeSupported,
       patchMusicSettings,
+      preferredExternalAppName,
+      preferredExternalPackage,
+      setPreferredExternalApp,
+      wakeState,
     ],
   );
 

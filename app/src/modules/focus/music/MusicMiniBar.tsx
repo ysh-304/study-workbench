@@ -1,13 +1,21 @@
 import { Disc3, Maximize2, Pause, Play, SkipForward, X } from 'lucide-react';
 import { useMusicPlayer } from '../../../context/MusicPlayerContext';
+import type { AllowedAppItem } from '../../../types/models';
 
 interface MusicMiniBarProps {
+  isForceLockActive: boolean;
+  allowedApps: AllowedAppItem[];
   onExpand: () => void;
   onHide: () => void;
 }
 
 /** 紧凑玻璃迷你控播条：折叠态展示封面/歌名/播放/下一首/展开/收起 */
-export function MusicMiniBar({ onExpand, onHide }: MusicMiniBarProps) {
+export function MusicMiniBar({
+  isForceLockActive,
+  allowedApps,
+  onExpand,
+  onHide,
+}: MusicMiniBarProps) {
   const {
     sourceMode,
     activeTitle,
@@ -15,14 +23,24 @@ export function MusicMiniBar({ onExpand, onHide }: MusicMiniBarProps) {
     activeCoverUrl,
     isAnyMusicPlaying,
     activeExternalSession,
+    preferredExternalAppName,
     toggleActivePlayPause,
+    wakeAndPlayExternal,
     skipActiveNext,
   } = useMusicPlayer();
 
-  const subtitle =
-    activeExternalSession?.isPlaying
-      ? activeExternalSession.appName
-      : activeArtist || (sourceMode === 'external' ? '外部音乐' : '本机曲库');
+  const subtitle = activeExternalSession?.isPlaying
+    ? activeExternalSession.appName
+    : activeArtist ||
+      (sourceMode === 'external' ? preferredExternalAppName || '外部音乐' : '本机曲库');
+
+  const handleToggle = () => {
+    if (sourceMode === 'external' && !isAnyMusicPlaying && !activeExternalSession?.isPlaying) {
+      void wakeAndPlayExternal(isForceLockActive, allowedApps);
+      return;
+    }
+    void toggleActivePlayPause();
+  };
 
   return (
     <div
@@ -63,7 +81,7 @@ export function MusicMiniBar({ onExpand, onHide }: MusicMiniBarProps) {
 
       <button
         type="button"
-        onClick={() => void toggleActivePlayPause()}
+        onClick={handleToggle}
         aria-label={isAnyMusicPlaying ? '暂停音乐' : '播放音乐'}
         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-sky-500 text-white hover:bg-sky-400"
       >

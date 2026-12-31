@@ -205,6 +205,31 @@ export interface MusicPlayerSettings {
   playMode: MusicPlayMode;
   localVolume: number;
   windowPos: MusicWindowPosition | null;
+  preferredExternalPackage?: string;
+  preferredExternalAppName?: string;
+}
+
+export interface InstalledMusicApp {
+  packageName: string;
+  appName: string;
+  supportsBrowser: boolean;
+  supportsMediaButton: boolean;
+}
+
+export type ExternalWakePhase =
+  | 'idle'
+  | 'session-started'
+  | 'background-trying'
+  | 'background-started'
+  | 'cold-launching'
+  | 'cold-returned'
+  | 'cold-manual-return'
+  | 'blocked-or-idle';
+
+export interface ExternalWakeState {
+  phase: ExternalWakePhase;
+  message: string;
+  packageName: string;
 }
 
 export interface MusicTrackItem {

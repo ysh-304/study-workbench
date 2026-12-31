@@ -1,6 +1,8 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type {
   ExternalMusicStatus,
+  ExternalWakeState,
+  InstalledMusicApp,
   LocalMusicPlaybackState,
   MusicFolderBinding,
   MusicPlayMode,
@@ -42,6 +44,11 @@ interface MusicPlayerPluginContract {
     positionMs?: number;
   }): Promise<ExternalMusicStatus & { dispatched?: boolean }>;
   setSystemMusicVolume(options: { volume: number }): Promise<{ systemVolume: number }>;
+  listInstalledMusicApps(): Promise<{ apps: InstalledMusicApp[] }>;
+  wakeAndPlayExternal(options: {
+    packageName: string;
+    allowColdLaunchFallback: boolean;
+  }): Promise<ExternalMusicStatus>;
   addListener(
     eventName: 'localStateChanged',
     listenerFunc: (state: LocalMusicPlaybackState) => void,
@@ -49,6 +56,10 @@ interface MusicPlayerPluginContract {
   addListener(
     eventName: 'externalStateChanged',
     listenerFunc: (status: ExternalMusicStatus) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'externalWakeStateChanged',
+    listenerFunc: (state: ExternalWakeState) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -162,6 +173,33 @@ export const musicBridge = {
     if (!isNativeAndroid()) return volume;
     const res = await MusicPlayer.setSystemMusicVolume({ volume });
     return res.systemVolume;
+  },
+  async listInstalledMusicApps(): Promise<InstalledMusicApp[]> {
+    if (!isNativeAndroid()) return [];
+    const res = await MusicPlayer.listInstalledMusicApps();
+    return Array.isArray(res.apps) ? res.apps : [];
+  },
+  async wakeAndPlayExternal(
+    packageName: string,
+    allowColdLaunchFallback: boolean,
+  ): Promise<ExternalMusicStatus> {
+    if (!isNativeAndroid()) return DEFAULT_EXTERNAL_MUSIC_STATUS;
+    return MusicPlayer.wakeAndPlayExternal({ packageName, allowColdLaunchFallback });
+  },
+  addExternalWakeListener(listener: (state: ExternalWakeState) => void): () => void {
+    if (!isNativeAndroid()) return () => {};
+    let handle: PluginListenerHandle | null = null;
+    let disposed = false;
+    void MusicPlayer.addListener('externalWakeStateChanged', listener)
+      .then((h) => {
+        if (disposed) void h.remove();
+        else handle = h;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (handle) void handle.remove();
+    };
   },
   addLocalStateListener(listener: (state: LocalMusicPlaybackState) => void): () => void {
     if (!isNativeAndroid()) return () => {};

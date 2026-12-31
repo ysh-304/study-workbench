@@ -21,6 +21,44 @@ public final class MusicTrackModel {
         "mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "wma", "amr", "3gp"
     ));
 
+    static final Set<String> KNOWN_MUSIC_PACKAGES = new HashSet<>(Arrays.asList(
+        "com.netease.cloudmusic",
+        "com.netease.cloudmusic.pad",
+        "com.netease.cloudmusic.lite",
+        "com.tencent.qqmusic",
+        "com.tencent.qqmusicpad",
+        "com.luna.music",
+        "com.kugou.android",
+        "cn.kuwo.player",
+        "com.apple.android.music",
+        "com.spotify.music",
+        "com.android.bbkmusic",
+        "com.miui.player",
+        "com.heytap.music",
+        "com.huawei.music",
+        "com.salt.music",
+        "com.maxmpz.audioplayer",
+        "com.google.android.apps.youtube.music",
+        "tv.danmaku.bili",
+        "com.ximalaya.ting.android"
+    ));
+
+    public static boolean isKnownMusicPackage(String pkg) {
+        return pkg != null && KNOWN_MUSIC_PACKAGES.contains(pkg.trim());
+    }
+
+    /** 音乐 App 排序优先级：已知主流音乐 App > 支持 MediaBrowserService > 名称字典序 */
+    public static int compareMusicAppPriority(
+        String pkgA, String nameA, boolean browserA,
+        String pkgB, String nameB, boolean browserB
+    ) {
+        boolean knownA = isKnownMusicPackage(pkgA);
+        boolean knownB = isKnownMusicPackage(pkgB);
+        if (knownA != knownB) return knownA ? -1 : 1;
+        if (browserA != browserB) return browserA ? -1 : 1;
+        return safe(nameA).compareToIgnoreCase(safe(nameB));
+    }
+
     private MusicTrackModel() {}
 
     public static final class MusicTrack {
