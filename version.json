@@ -1,8 +1,8 @@
 {
-    "version":  "0.4.1",
+    "version":  "0.5.0",
     "publishedAt":  "2026-12-31",
-    "notes":  "1. 移除壁纸收藏功能，精简壁纸库分类为全部/内置/本地/文件夹/系统壁纸；2. 新增 Wallpaper Engine .mpkg/.pkg 容器零复制解析引擎（支持内置MP4视频、嵌套scene.pkg、TEXB内嵌视频/图片及preview动图封面），并扩展兼容更多视频/GIF/WebP/HEIC等壁纸格式、SAF目录扫描扩至3层；3. 全面统一内置/本地/文件夹与设置页的小方框预览网格，选中即可直观预览与一键切换主壁纸；修复弹窗宽度被未分层样式覆写为全屏的问题。",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.4.1/StudyWorkbench-v0.4.1.apk",
-    "apkSha256":  "2a97937b1c55b151cde0ce6c886b66da4cf45974833a8a7e1cf85050eeef8e11",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.4.1"
+    "notes":  "1. 新增 Android 原生私有壁纸仓库与内置 16KB 页对齐 FFmpeg (libx264) 自动探测转码管道，绕开 IndexedDB 80MB 限制，支持 .mpkg 视频包与高规格视频自动转为 WebView 兼容 H.264 8-bit MP4（带实时进度条与取消）\n2. 统一全局壁纸与自习室原生壁纸资产，加固本地 HTTP 206 流服务，新增文件夹视频解码失败单次自动修复与 LRU 缓存\n3. 拆分前端 WorkbenchContext 为三层独立 Context，实现冷启动惰性加载 IndexedDB 媒体、异步存储统计（计入原生壁纸空间）及非首屏路由/弹窗按需懒加载",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.5.0/StudyWorkbench-v0.5.0.apk",
+    "apkSha256":  "9b2740d230c57c6cdf38fdb68b6cfec237de48e9c033c8b099eca9a1d84dda66",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.5.0"
 }
