@@ -18,6 +18,7 @@
     </queries>
 
     <application
+        android:name=".StudyWorkbenchApp"
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
@@ -83,6 +84,11 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/focus_accessibility_config" />
         </service>
+
+        <service
+            android:name=".wallpaper.WallpaperTranscodeService"
+            android:process=":transcoder"
+            android:exported="false" />
     </application>
 
     <uses-permission android:name="android.permission.VIBRATE" />

@@ -37,6 +37,8 @@ public final class VideoCompatProbe {
         public final String reason;
         public final int width;
         public final int height;
+        public final int rotation;
+        public final float frameRate;
         public final long durationMs;
         public final String videoMime;
 
@@ -48,12 +50,43 @@ public final class VideoCompatProbe {
             long durationMs,
             String videoMime
         ) {
+            this(compatible, reason, width, height, 0, 0f, durationMs, videoMime);
+        }
+
+        public ProbeResult(
+            boolean compatible,
+            String reason,
+            int width,
+            int height,
+            int rotation,
+            float frameRate,
+            long durationMs,
+            String videoMime
+        ) {
             this.compatible = compatible;
             this.reason = reason;
             this.width = width;
             this.height = height;
+            this.rotation = rotation;
+            this.frameRate = frameRate;
             this.durationMs = Math.max(0L, durationMs);
             this.videoMime = videoMime != null ? videoMime : "";
+        }
+    }
+
+    public static boolean hasValidVideoMagic(File file) {
+        if (file == null || !file.exists() || file.length() < 12) return false;
+        try (FileInputStream fis = new FileInputStream(file)) {
+            byte[] head = new byte[16];
+            int total = 0;
+            while (total < head.length) {
+                int n = fis.read(head, total, head.length - total);
+                if (n < 0) break;
+                total += n;
+            }
+            return MpkgContainerParser.hasValidVideoContainerMagic(head, total);
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -67,10 +100,14 @@ public final class VideoCompatProbe {
             extractor.setDataSource(file.getAbsolutePath());
             long fallbackDurationMs = readDurationFromRetriever(null, null, file.getAbsolutePath(), null, 0L, -1L);
             return inspectExtractor(extractor, mp4Container, originalFileName, fallbackDurationMs);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return new ProbeResult(false, "MediaExtractor 无法解析该视频容器", 0, 0, 0L, "");
         } finally {
-            extractor.release();
+            try {
+                extractor.release();
+            } catch (Throwable ignored) {
+                // ignore
+            }
         }
     }
 
@@ -100,9 +137,13 @@ public final class VideoCompatProbe {
                 long fallbackDurationMs = readDurationFromRetriever(ctx, uri, null, afd, start, len);
                 return inspectExtractor(extractor, mp4Container, originalFileName, fallbackDurationMs);
             } finally {
-                extractor.release();
+                try {
+                    extractor.release();
+                } catch (Throwable ignored) {
+                    // ignore
+                }
             }
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return new ProbeResult(false, "视频格式暂不被系统原生解析器识别，需转码", 0, 0, 0L, "");
         }
     }
@@ -121,6 +162,7 @@ public final class VideoCompatProbe {
         String videoMime = "";
         int width = 0;
         int height = 0;
+        int rotation = 0;
         int profile = -1;
         int colorTransfer = -1;
         float frameRate = 0f;
@@ -138,6 +180,7 @@ public final class VideoCompatProbe {
                 videoMime = lower;
                 if (fmt.containsKey(MediaFormat.KEY_WIDTH)) width = fmt.getInteger(MediaFormat.KEY_WIDTH);
                 if (fmt.containsKey(MediaFormat.KEY_HEIGHT)) height = fmt.getInteger(MediaFormat.KEY_HEIGHT);
+                if (fmt.containsKey(MediaFormat.KEY_ROTATION)) rotation = fmt.getInteger(MediaFormat.KEY_ROTATION);
                 if (fmt.containsKey(MediaFormat.KEY_PROFILE)) profile = fmt.getInteger(MediaFormat.KEY_PROFILE);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && fmt.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
                     colorTransfer = fmt.getInteger(MediaFormat.KEY_COLOR_TRANSFER);
@@ -145,8 +188,12 @@ public final class VideoCompatProbe {
                 if (fmt.containsKey(MediaFormat.KEY_FRAME_RATE)) {
                     try {
                         frameRate = fmt.getInteger(MediaFormat.KEY_FRAME_RATE);
-                    } catch (ClassCastException ignored) {
-                        frameRate = fmt.getFloat(MediaFormat.KEY_FRAME_RATE);
+                    } catch (Throwable ignored) {
+                        try {
+                            frameRate = fmt.getFloat(MediaFormat.KEY_FRAME_RATE);
+                        } catch (Throwable ignored2) {
+                            frameRate = 0f;
+                        }
                     }
                 }
                 if (fmt.containsKey(MediaFormat.KEY_DURATION)) {
@@ -161,54 +208,54 @@ public final class VideoCompatProbe {
         }
 
         if (!hasVideo) {
-            return new ProbeResult(false, "不包含视频轨道", 0, 0, durationMs, "");
+            return new ProbeResult(false, "不包含视频轨道", 0, 0, rotation, frameRate, durationMs, "");
         }
 
         if (!isMp4Container) {
             String ext = extensionOf(originalFileName);
-            return new ProbeResult(false, "非标准 MP4 容器（" + (ext.isEmpty() ? "未知封装" : ext) + "）", width, height, durationMs, videoMime);
+            return new ProbeResult(false, "非标准 MP4 容器（" + (ext.isEmpty() ? "未知封装" : ext) + "）", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
         if (!"video/avc".equals(videoMime)) {
-            return new ProbeResult(false, "编码为 " + videoMime + "，需转码为 H.264", width, height, durationMs, videoMime);
+            return new ProbeResult(false, "编码为 " + videoMime + "，需转码为 H.264", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
         // 排除 10-bit / 4:2:2 / 4:4:4
         if (profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10
             || profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh422
             || profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh444) {
-            return new ProbeResult(false, "高色深/非 4:2:0 H.264 Profile (" + profile + ")", width, height, durationMs, videoMime);
+            return new ProbeResult(false, "高色深/非 4:2:0 H.264 Profile (" + profile + ")", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
         // 排除 HDR (ST2084 / HLG)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             if (colorTransfer == MediaFormat.COLOR_TRANSFER_ST2084
                 || colorTransfer == MediaFormat.COLOR_TRANSFER_HLG) {
-                return new ProbeResult(false, "HDR 色彩空间，需转为 8-bit SDR", width, height, durationMs, videoMime);
+                return new ProbeResult(false, "HDR 色彩空间，需转为 8-bit SDR", width, height, rotation, frameRate, durationMs, videoMime);
             }
         }
 
         if (width <= 0 || height <= 0 || (width % 2 != 0) || (height % 2 != 0)) {
-            return new ProbeResult(false, "分辨率无效或为奇数 (" + width + "x" + height + ")", width, height, durationMs, videoMime);
+            return new ProbeResult(false, "分辨率无效或为奇数 (" + width + "x" + height + ")", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
         if (Math.max(width, height) > MAX_SAFE_DIM) {
-            return new ProbeResult(false, "分辨率超过 1080p 安全上限 (" + width + "x" + height + ")", width, height, durationMs, videoMime);
+            return new ProbeResult(false, "分辨率超过 1080p 安全上限 (" + width + "x" + height + ")", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
         if (frameRate > MAX_SAFE_FPS) {
-            return new ProbeResult(false, "帧率过高 (" + Math.round(frameRate) + "fps)", width, height, durationMs, videoMime);
+            return new ProbeResult(false, "帧率过高 (" + Math.round(frameRate) + "fps)", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
         if (badAudioMime != null) {
-            return new ProbeResult(false, "含高风险音轨 (" + badAudioMime + ")，需移除音轨", width, height, durationMs, videoMime);
+            return new ProbeResult(false, "含高风险音轨 (" + badAudioMime + ")，需移除音轨", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
         if (!deviceSupportsAvc(width, height)) {
-            return new ProbeResult(false, "本机解码器不支持该尺寸的 H.264", width, height, durationMs, videoMime);
+            return new ProbeResult(false, "本机解码器不支持该尺寸的 H.264", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
-        return new ProbeResult(true, "符合 WebView 安全硬解标准", width, height, durationMs, videoMime);
+        return new ProbeResult(true, "符合 WebView 安全硬解标准", width, height, rotation, frameRate, durationMs, videoMime);
     }
 
     private static boolean deviceSupportsAvc(int width, int height) {
@@ -226,7 +273,7 @@ public final class VideoCompatProbe {
                     }
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // 部分精简 ROM 查询异常时退回保守通过
             return true;
         }
@@ -242,7 +289,7 @@ public final class VideoCompatProbe {
             byte[] head = new byte[32];
             int n = fis.read(head);
             return hasMp4Ftyp(head, n);
-        } catch (IOException e) {
+        } catch (Throwable e) {
             return false;
         }
     }
@@ -284,7 +331,7 @@ public final class VideoCompatProbe {
                 }
                 return hasMp4Ftyp(head, total);
             }
-        } catch (IOException e) {
+        } catch (Throwable e) {
             return false;
         }
     }
@@ -336,12 +383,12 @@ public final class VideoCompatProbe {
             if (durStr != null && !durStr.isEmpty()) {
                 return Math.max(0L, Long.parseLong(durStr));
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // ignore
         } finally {
             try {
                 retriever.release();
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // ignore
             }
         }

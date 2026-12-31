@@ -152,17 +152,20 @@ public final class MpkgContainerParser {
                 if (directVideo == null || !"video".equals(WallpaperFolderScanner.classifyMediaKind(directVideo.baseName, ""))) {
                     directVideo = pickLargestByKind(allEntries, "video", false);
                 }
-                if (directVideo != null && directVideo.length > 0) {
-                    String id = WallpaperFolderScanner.stableHash(folderId + "|" + mpkgUri + "|" + directVideo.absOffset, 20);
-                    String mime = WallpaperFolderScanner.resolveMimeType(directVideo.baseName, "", "video");
-                    return new ParsedMpkg(
-                        new WallpaperFolderScanner.ScannedEntry(
-                            id, folderId, title, "video", "mpkg-video",
-                            mpkgUri, thumbUri, mime, directVideo.length,
-                            directVideo.absOffset, directVideo.length, thumbOff, thumbLen
-                        ),
-                        false
-                    );
+                if (directVideo != null && directVideo.length >= 256) {
+                    byte[] magicHead = readExactAt(ch, afdBase + directVideo.absOffset, 16);
+                    if (hasValidVideoContainerMagic(magicHead, magicHead != null ? magicHead.length : 0)) {
+                        String id = WallpaperFolderScanner.stableHash(folderId + "|" + mpkgUri + "|" + directVideo.absOffset, 20);
+                        String mime = WallpaperFolderScanner.resolveMimeType(directVideo.baseName, "", "video");
+                        return new ParsedMpkg(
+                            new WallpaperFolderScanner.ScannedEntry(
+                                id, folderId, title, "video", "mpkg-video",
+                                mpkgUri, thumbUri, mime, directVideo.length,
+                                directVideo.absOffset, directVideo.length, thumbOff, thumbLen
+                            ),
+                            false
+                        );
+                    }
                 }
 
                 // P2: .tex 内嵌 MP4 视频（按体积降序最多探测前 8 个）
@@ -252,9 +255,38 @@ public final class MpkgContainerParser {
 
                 return new ParsedMpkg(null, true);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             return new ParsedMpkg(null, true);
         }
+    }
+
+    /** 校验常见视频容器文件头魔数，防止损坏切片或假视频文件进入解复用/转码管线 */
+    public static boolean hasValidVideoContainerMagic(byte[] head, int count) {
+        if (head == null || count < 8) return false;
+        int b0 = head[0] & 0xff;
+        int b1 = head[1] & 0xff;
+        int b2 = head[2] & 0xff;
+        int b3 = head[3] & 0xff;
+        // MP4 / MOV / M4V / 3GP ISOBMFF box
+        if (head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p') return true;
+        if (head[4] == 'm' && head[5] == 'o' && head[6] == 'o' && head[7] == 'v') return true;
+        if (head[4] == 'm' && head[5] == 'd' && head[6] == 'a' && head[7] == 't') return true;
+        if (head[4] == 'w' && head[5] == 'i' && head[6] == 'd' && head[7] == 'e') return true;
+        if (head[4] == 'f' && head[5] == 'r' && head[6] == 'e' && head[7] == 'e') return true;
+        // MKV / WebM (EBML)
+        if (b0 == 0x1a && b1 == 0x45 && b2 == 0xdf && b3 == 0xa3) return true;
+        // AVI (RIFF....AVI )
+        if (count >= 12 && b0 == 'R' && b1 == 'I' && b2 == 'F' && b3 == 'F'
+            && head[8] == 'A' && head[9] == 'V' && head[10] == 'I' && head[11] == ' ') return true;
+        // Ogg / OGV
+        if (b0 == 'O' && b1 == 'g' && b2 == 'g' && b3 == 'S') return true;
+        // FLV
+        if (b0 == 'F' && b1 == 'L' && b2 == 'V') return true;
+        // ASF / WMV
+        if (b0 == 0x30 && b1 == 0x26 && b2 == 0xb2 && b3 == 0x75) return true;
+        // MPEG-TS sync byte
+        if (b0 == 0x47) return true;
+        return false;
     }
 
     private static List<PkgEntry> readDirectory(FileChannel ch, long afdBase, long baseOffset, long totalSize) {

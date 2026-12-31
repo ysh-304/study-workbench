@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import { Loader2, X } from 'lucide-react';
+import { AlertTriangle, Loader2, X } from 'lucide-react';
 import { AmbientAudioEngine } from '../../core/ambientAudio';
-import { resolveParticlePreset } from '../../core/scenes';
+import { FOLLOW_GLOBAL_SCENE_ID, resolveParticlePreset } from '../../core/scenes';
 import { describeVideoMediaError, resolveActiveBackdrop } from '../../core/wallpapers';
 import {
   useStudySurface,
@@ -13,6 +13,17 @@ import {
 } from '../../context/WorkbenchContext';
 import { isNativeWallpaperSupported } from '../../native/wallpaperBridge';
 import { AmbientParticles } from './AmbientParticles';
+
+interface VideoErrorState {
+  url: string;
+  assetId: string;
+  title: string;
+  origin: 'native' | 'folder' | 'local-blob';
+  label: string;
+  code: number;
+  detail: string;
+  canRepair: boolean;
+}
 
 /** 独立订阅转码进度的轻量浮条，确保进度高频刷新不会触发 StudyBackdrop <video> 重渲染 */
 function TranscodeFloatingBar() {
@@ -61,8 +72,8 @@ function TranscodeFloatingBar() {
 
 /**
  * 顶层持久化单实例动态背景层（严格保留 WebView <video> 确保液态玻璃 backdrop-filter 有效）：
- * - 仅订阅 ThemeWallpaperContext 与 StudySurface boolean 切片，写笔记/点待办/弹 Toast/转码进度刷新时零重渲染；
- * - Android 端文件夹/MPKG 视频出现解码失败（MEDIA_ERR_DECODE / SRC_NOT_SUPPORTED）时自动触发原生 FFmpeg 修复并热切换重播（每条最多 1 次）；
+ * - 严禁冷启动或 <video onError> 静默自动拉起 FFmpeg 转码，彻底杜绝闪退死循环；
+ * - 播放失败时展示非阻塞操作浮卡（保留真实 MediaError 错误码），仅在用户主动点击「转码修复」时启动独立子进程转码；
  * - 后台/不可见自动暂停视频解码省电，粒子与白噪音仅在自习室界面激活。
  */
 export function StudyBackdrop() {
@@ -73,6 +84,8 @@ export function StudyBackdrop() {
     mediaUrlMap,
     folderWallpapers,
     systemWallpaperStatus,
+    selectGlobalWallpaper,
+    updateFocusScreen,
     transcodeFolderWallpaper,
   } = useThemeWallpaper();
   const isStudySurface = useStudySurface();
@@ -82,10 +95,10 @@ export function StudyBackdrop() {
   const [appVisible, setAppVisible] = useState(
     () => (typeof document === 'undefined' ? true : !document.hidden),
   );
+  const [videoError, setVideoError] = useState<VideoErrorState | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioEngineRef = useRef<AmbientAudioEngine | null>(null);
-  const videoErrorNotifiedRef = useRef<string>('');
-  const autoRepairAttemptedRef = useRef<Set<string>>(new Set());
+  const dismissedUrlsRef = useRef<Set<string>>(new Set());
 
   const backdrop = useMemo(
     () =>
@@ -172,41 +185,71 @@ export function StudyBackdrop() {
     }
   }, [activeVideoUrl, appVisible, visible]);
 
+  useEffect(() => {
+    setVideoError(null);
+  }, [activeVideoUrl]);
+
   const handleVideoError = (el: HTMLVideoElement) => {
     if (backdrop.kind !== 'video') return;
+    if (dismissedUrlsRef.current.has(backdrop.url)) return;
     const errInfo = describeVideoMediaError(el.error?.code, el.error?.message);
-
-    // Android 端文件夹/MPKG 视频解码失败：自动触发一次 FFmpeg 转码修复并热切换重播
-    if (
+    const canRepair =
       isNativeWallpaperSupported() &&
       backdrop.origin === 'folder' &&
       !backdrop.optimized &&
-      errInfo.shouldAutoRepair &&
-      !autoRepairAttemptedRef.current.has(backdrop.assetId)
-    ) {
-      autoRepairAttemptedRef.current.add(backdrop.assetId);
-      pushToast(`检测到「${backdrop.title}」编码不兼容（${errInfo.label}），正在自动转码修复…`, 'info');
-      void transcodeFolderWallpaper(backdrop.assetId).then((repaired) => {
-        if (repaired) {
-          pushToast(
-            repaired.cached
-              ? `已切换「${backdrop.title}」至缓存优化版本`
-              : `「${backdrop.title}」已完成转码修复并恢复播放`,
-            'success',
-          );
-        }
-      });
-      return;
-    }
+      errInfo.shouldAutoRepair;
 
-    const notifyKey = `${backdrop.url}#${errInfo.code}`;
-    if (videoErrorNotifiedRef.current !== notifyKey) {
-      videoErrorNotifiedRef.current = notifyKey;
-      const hint = isNativeWallpaperSupported()
-        ? '可删除后重新导入触发 FFmpeg 自动转码'
-        : 'Web 预览端暂不支持自动转码，请使用 H.264 8-bit MP4';
-      pushToast(`「${backdrop.title}」${errInfo.detail}，${hint}`, 'error');
+    setVideoError({
+      url: backdrop.url,
+      assetId: backdrop.assetId,
+      title: backdrop.title,
+      origin: backdrop.origin,
+      label: errInfo.label,
+      code: errInfo.code,
+      detail: errInfo.detail,
+      canRepair,
+    });
+  };
+
+  const handleManualRepair = () => {
+    if (!videoError) return;
+    const target = videoError;
+    setVideoError(null);
+    pushToast(`正在启动独立进程修复「${target.title}」…`, 'info');
+    void transcodeFolderWallpaper(target.assetId).then((repaired) => {
+      if (repaired) {
+        pushToast(
+          repaired.cached
+            ? `已切换「${target.title}」至缓存优化版本`
+            : `「${target.title}」已完成转码修复并恢复播放`,
+          'success',
+        );
+      }
+    });
+  };
+
+  const handleRestoreSolid = () => {
+    const target = videoError;
+    setVideoError(null);
+    if (
+      target &&
+      isStudySurface &&
+      fs.sceneId !== FOLLOW_GLOBAL_SCENE_ID &&
+      fs.sceneId === target.assetId
+    ) {
+      void updateFocusScreen({ sceneId: 'study-snow' });
+      pushToast('已恢复自习室默认内置场景', 'info');
+    } else {
+      void selectGlobalWallpaper('none', '');
+      pushToast('已恢复纯色壁纸', 'info');
     }
+  };
+
+  const handleDismissVideoError = () => {
+    if (videoError) {
+      dismissedUrlsRef.current.add(videoError.url);
+    }
+    setVideoError(null);
   };
 
   const dimOpacity = backdrop.kind === 'none' ? 0 : Math.min(0.75, Math.max(0, backdrop.dim));
@@ -290,6 +333,57 @@ export function StudyBackdrop() {
           />
         )}
       </div>
+
+      {videoError && (
+        <div
+          role="alert"
+          className="pointer-events-auto fixed bottom-20 left-1/2 z-[78] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 space-y-2.5 rounded-2xl border border-amber-500/40 bg-card/95 p-3.5 text-xs text-txt shadow-2xl backdrop-blur-md md:bottom-6"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber-500"
+              aria-hidden="true"
+            />
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="font-bold text-txt">动态壁纸无法播放</div>
+              <div className="break-words text-[11px] leading-relaxed text-txt-secondary">
+                「{videoError.title}」{videoError.detail}
+                <span className="ml-1 inline-block rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-amber-600 dark:text-amber-400">
+                  {videoError.label}
+                </span>
+              </div>
+              <div className="text-[11px] text-txt-muted">
+                已停止自动转码以防止异常闪退。请选择后续操作：
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {videoError.canRepair && (
+              <button
+                type="button"
+                onClick={handleManualRepair}
+                className="wb-btn wb-btn-primary h-8 px-3 text-xs"
+              >
+                转码修复
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleRestoreSolid}
+              className="wb-btn wb-btn-outline h-8 px-3 text-xs"
+            >
+              恢复纯色壁纸
+            </button>
+            <button
+              type="button"
+              onClick={handleDismissVideoError}
+              className="wb-btn wb-btn-ghost h-8 px-2.5 text-xs"
+            >
+              暂不处理
+            </button>
+          </div>
+        </div>
+      )}
 
       <TranscodeFloatingBar />
     </>

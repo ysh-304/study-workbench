@@ -13,6 +13,7 @@ import { Capacitor } from '@capacitor/core';
 import { applyThemeToDom, resolveEffectiveTheme } from '../core/themes';
 import {
   DEFAULT_WALLPAPER_SETTINGS,
+  applyTranscodeCrashRecovery,
   guessMimeType,
   inferWallpaperMediaKind,
   isGifMedia,
@@ -182,10 +183,11 @@ export function ThemeWallpaperProvider({
     if (!ready) return;
     let alive = true;
     const syncNative = async () => {
-      const [status, scanned, nativeRes] = await Promise.all([
+      const [status, scanned, nativeRes, recovery] = await Promise.all([
         wallpaperBridge.getSystemWallpaperStatus(),
         wallpaperBridge.listFolderWallpapers(),
         wallpaperBridge.listNativeWallpapers(),
+        wallpaperBridge.consumeTranscodeRecovery(),
       ]);
       if (!alive) return;
       setSystemWallpaperStatus(status);
@@ -193,6 +195,20 @@ export function ThemeWallpaperProvider({
       setFolderWallpapers(scanned.items);
       setNativeWallpapers(nativeRes.items);
       setNativeStorageBytes(nativeRes.storageBytes);
+
+      if (recovery.recovered && recovery.crashedId) {
+        const applied = applyTranscodeCrashRecovery(settingsRef.current, recovery.crashedId);
+        if (applied.changed) {
+          settingsRef.current = applied.nextSettings;
+          setSettings(applied.nextSettings);
+          void dbSaveSettings(applied.nextSettings);
+        }
+        const label = recovery.title || recovery.crashedId;
+        pushToast(
+          `检测到上次「${label}」转码引发异常崩溃，已自动熔断并恢复纯色背景（学习数据完整保留）`,
+          'error',
+        );
+      }
     };
     void syncNative();
 

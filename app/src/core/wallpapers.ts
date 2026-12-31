@@ -1,4 +1,5 @@
 import type {
+  AppSettings,
   FolderWallpaperItem,
   GlobalWallpaperSettings,
   GlobalWallpaperSource,
@@ -478,6 +479,36 @@ export function filterWallpaperItems<
     if (q && !item.title.toLowerCase().includes(q)) return false;
     return true;
   });
+}
+
+/** 转码崩溃熔断恢复：仅将匹配崩溃 ID 的全局壁纸/自习室场景安全回退，零改动其余学习数据 */
+export function applyTranscodeCrashRecovery(
+  settings: AppSettings,
+  crashedId: string,
+): { changed: boolean; nextSettings: AppSettings } {
+  if (!crashedId) {
+    return { changed: false, nextSettings: settings };
+  }
+  const wpHit =
+    (settings.wallpaper.source === 'folder' || settings.wallpaper.source === 'local') &&
+    settings.wallpaper.selectedId === crashedId;
+  const sceneHit = settings.focusScreen.sceneId === crashedId;
+  if (!wpHit && !sceneHit) {
+    return { changed: false, nextSettings: settings };
+  }
+  return {
+    changed: true,
+    nextSettings: {
+      ...settings,
+      wallpaper: wpHit
+        ? { ...settings.wallpaper, source: 'none', selectedId: '' }
+        : settings.wallpaper,
+      focusScreen: sceneHit
+        ? { ...settings.focusScreen, sceneId: 'study-snow' }
+        : settings.focusScreen,
+      updatedAt: Date.now(),
+    },
+  };
 }
 
 export function getOriginBadgeLabel(

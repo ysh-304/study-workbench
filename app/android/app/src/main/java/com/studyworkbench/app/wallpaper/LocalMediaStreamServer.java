@@ -261,7 +261,7 @@ public final class LocalMediaStreamServer {
             }
         } catch (IOException ignored) {
             // 客户端寻址取消或切走页面产生的连接断开属正常现象
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // 保护后台线程不被单次异常中断
         }
     }

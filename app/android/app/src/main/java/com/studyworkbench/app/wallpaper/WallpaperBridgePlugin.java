@@ -25,6 +25,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.studyworkbench.app.CrashDiagnostics;
 import com.studyworkbench.app.MainActivity;
 
 import org.json.JSONArray;
@@ -42,13 +43,14 @@ import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 壁纸桥接插件：
+ * 壁纸桥接插件（主进程绝不直接加载 FFmpeg）：
  * - 系统动态壁纸透传与 Wallpaper Engine 联动；
  * - 公共文件夹 SAF 3 层扫描 + .mpkg 零复制解析 + 转码缓存自动命中；
- * - 原生私有壁纸仓库（绕开 IndexedDB 大 Blob）+ MediaExtractor 兼容性探测 + FFmpeg 自动转码与实时进度；
- * - 严格保持白名单 ID 校验与销毁释放。
+ * - 原生私有壁纸仓库 + 持久化崩溃熔断器 + 独立 :transcoder 进程双引擎（Media3 -> FFmpeg）转码；
+ * - 全链路捕获 Throwable + 内置诊断报告接口。
  */
 @CapacitorPlugin(name = "WallpaperBridge")
 public class WallpaperBridgePlugin extends Plugin {
@@ -56,10 +58,13 @@ public class WallpaperBridgePlugin extends Plugin {
     private static final String KEY_FOLDER_BINDINGS = "folder_bindings";
     private static final int MAX_THUMB_DIM = 360;
     private static final int COPY_BUF_SIZE = 64 * 1024;
+    private static final long MIN_FREE_SPACE_BYTES = 200L * 1024L * 1024L;
 
     private LocalMediaStreamServer streamServer;
     private NativeWallpaperRepository repository;
-    private VideoTranscoder transcoder;
+    private TranscodeCircuitBreaker circuitBreaker;
+    private WallpaperTranscodeClient transcodeClient;
+    private final AtomicBoolean extractCancelled = new AtomicBoolean(false);
     private final ConcurrentHashMap<String, WallpaperFolderScanner.ScannedEntry> lastFolderEntries = new ConcurrentHashMap<>();
 
     private final ExecutorService scanExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -92,6 +97,7 @@ public class WallpaperBridgePlugin extends Plugin {
     public void load() {
         super.load();
         ensureCoreComponents();
+        circuitBreaker.recoverOnStartup(getContext(), repository);
         refreshNativeIndexSync();
     }
 
@@ -99,8 +105,11 @@ public class WallpaperBridgePlugin extends Plugin {
         if (repository == null) {
             repository = new NativeWallpaperRepository(getContext());
         }
-        if (transcoder == null) {
-            transcoder = new VideoTranscoder(getContext());
+        if (circuitBreaker == null) {
+            circuitBreaker = new TranscodeCircuitBreaker(getContext());
+        }
+        if (transcodeClient == null) {
+            transcodeClient = new WallpaperTranscodeClient(getContext());
         }
         if (streamServer == null) {
             streamServer = new LocalMediaStreamServer(getContext());
@@ -108,7 +117,7 @@ public class WallpaperBridgePlugin extends Plugin {
         if (!streamServer.isRunning()) {
             try {
                 streamServer.start();
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // 极端端口受限场景后续调用重试
             }
         }
@@ -150,7 +159,7 @@ public class WallpaperBridgePlugin extends Plugin {
                 CharSequence label = info.loadLabel(ctx.getPackageManager());
                 activeLabel = label != null ? label.toString() : activePkg;
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // Android 13 权限差异时优雅降级
         }
 
@@ -214,7 +223,7 @@ public class WallpaperBridgePlugin extends Plugin {
                 call.resolve(ret);
                 return;
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // 回退至系统选择器
         }
         openChooserInternal(call);
@@ -239,7 +248,7 @@ public class WallpaperBridgePlugin extends Plugin {
                 ret.put("opened", "system-chooser");
                 call.resolve(ret);
                 return;
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // 尝试下一项
             }
         }
@@ -252,8 +261,64 @@ public class WallpaperBridgePlugin extends Plugin {
     public void listNativeWallpapers(PluginCall call) {
         ensureCoreComponents();
         importExecutor.execute(() -> {
-            JSObject ret = buildNativeListPayload();
+            try {
+                call.resolve(buildNativeListPayload());
+            } catch (Throwable t) {
+                call.reject(safeThrowableMsg(t, "读取原生壁纸列表失败"));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void consumeTranscodeRecovery(PluginCall call) {
+        ensureCoreComponents();
+        try {
+            TranscodeCircuitBreaker.RecoveryInfo info = circuitBreaker.consumePendingRecovery();
+            JSArray failedArr = new JSArray();
+            for (TranscodeCircuitBreaker.FailedRecord r : circuitBreaker.listFailedRecords()) {
+                JSObject o = new JSObject();
+                o.put("id", r.id);
+                o.put("title", r.title);
+                o.put("reason", r.reason);
+                o.put("failedAt", r.failedAt);
+                failedArr.put(o);
+            }
+            JSObject ret = new JSObject();
+            ret.put("recovered", info.recovered);
+            ret.put("crashedId", info.crashedId);
+            ret.put("title", info.title);
+            ret.put("reason", info.reason);
+            ret.put("crashedAt", info.crashedAt);
+            ret.put("failedRecords", failedArr);
             call.resolve(ret);
+        } catch (Throwable t) {
+            JSObject ret = new JSObject();
+            ret.put("recovered", false);
+            ret.put("crashedId", "");
+            ret.put("title", "");
+            ret.put("reason", "");
+            ret.put("crashedAt", 0);
+            ret.put("failedRecords", new JSArray());
+            call.resolve(ret);
+        }
+    }
+
+    @PluginMethod
+    public void getCrashDiagnostics(PluginCall call) {
+        ensureCoreComponents();
+        importExecutor.execute(() -> {
+            try {
+                CrashDiagnostics.DiagnosticsReport report =
+                    CrashDiagnostics.collectFullDiagnostics(getContext(), circuitBreaker);
+                JSObject ret = new JSObject();
+                ret.put("hasRecords", report.hasRecords);
+                ret.put("summary", report.summary);
+                ret.put("reportText", report.reportText);
+                ret.put("generatedAt", report.generatedAt);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject(safeThrowableMsg(t, "读取诊断日志失败"));
+            }
         });
     }
 
@@ -271,7 +336,7 @@ public class WallpaperBridgePlugin extends Plugin {
         });
         try {
             startActivityForResult(call, intent, "onNativeWallpaperPicked");
-        } catch (Exception e) {
+        } catch (Throwable e) {
             call.reject("无法打开系统文件选择器：" + e.getMessage());
         }
     }
@@ -290,7 +355,13 @@ public class WallpaperBridgePlugin extends Plugin {
             return;
         }
         ensureCoreComponents();
-        importExecutor.execute(() -> handleNativeImport(call, uri));
+        importExecutor.execute(() -> {
+            try {
+                handleNativeImport(call, uri);
+            } catch (Throwable t) {
+                call.reject(safeThrowableMsg(t, "导入壁纸失败"));
+            }
+        });
     }
 
     private void handleNativeImport(PluginCall call, Uri uri) {
@@ -330,7 +401,7 @@ public class WallpaperBridgePlugin extends Plugin {
                     String ext = guessExtFromMime(e.mimeType, ".png");
                     String fileName = id + ext;
                     File outFile = NativeWallpaperRepository.resolveSafeChild(repository.getWallpapersDir(), fileName);
-                    copyUriSliceToFile(uri, e.sliceOffset, e.sliceLength, outFile);
+                    copyUriSliceToFile(uri, e.sliceOffset, e.sliceLength, outFile, null);
                     String thumbName = saveImageThumbIfNeeded(id, outFile, e.mimeType);
                     NativeWallpaperRepository.NativeWallpaperRecord rec = new NativeWallpaperRepository.NativeWallpaperRecord(
                         id, e.title, "image", e.originTag, e.mimeType, fileName, thumbName,
@@ -363,7 +434,7 @@ public class WallpaperBridgePlugin extends Plugin {
                 String ext = guessExtFromMime(mime, extensionOf(displayName, ".jpg"));
                 String fileName = id + ext;
                 File outFile = NativeWallpaperRepository.resolveSafeChild(repository.getWallpapersDir(), fileName);
-                copyUriSliceToFile(uri, 0L, -1L, outFile);
+                copyUriSliceToFile(uri, 0L, -1L, outFile, null);
                 boolean isGif = WallpaperFolderScanner.isGifNameOrMime(displayName, mime);
                 String originTag = isGif ? "local-gif" : "local-image";
                 String thumbName = saveImageThumbIfNeeded(id, outFile, mime);
@@ -374,16 +445,17 @@ public class WallpaperBridgePlugin extends Plugin {
                 repository.saveRecord(rec);
                 finalizeNativeImport(call, rec);
             }
-        } catch (Exception e) {
-            emitProgress(id, "error", 0, e.getMessage() != null ? e.getMessage() : "导入失败");
-            call.reject(e.getMessage() != null ? e.getMessage() : "导入壁纸失败");
+        } catch (Throwable e) {
+            String msg = safeThrowableMsg(e, "导入壁纸失败");
+            emitProgress(id, "error", 0, msg);
+            call.reject(msg);
         }
     }
 
     /**
      * 探测视频兼容性：
      * - 合规则直接零转码落盘（optimized = true）；
-     * - 不合规则自动调用 FFmpeg 转码为 WebView 100% 通杀 H.264 8-bit yuv420p MP4（optimized = true）。
+     * - 不合规则先做磁盘空间与文件头魔数预检，再通过独立 :transcoder 进程执行 Media3 -> FFmpeg 双引擎转码；
      * 返回 null 表示用户取消。
      */
     private NativeWallpaperRepository.NativeWallpaperRecord importVideoSource(
@@ -409,7 +481,7 @@ public class WallpaperBridgePlugin extends Plugin {
         if (probe.compatible) {
             emitProgress(id, "finalizing", 82, "编码已兼容，正在导入私有仓库…");
             try {
-                copyUriSliceToFile(uri, sliceOffset, sliceLength, tmpFile);
+                copyUriSliceToFile(uri, sliceOffset, sliceLength, tmpFile, null);
                 if (finalFile.exists()) {
                     //noinspection ResultOfMethodCallIgnored
                     finalFile.delete();
@@ -417,32 +489,56 @@ public class WallpaperBridgePlugin extends Plugin {
                 if (!tmpFile.renameTo(finalFile)) {
                     throw new IOException("保存视频文件失败");
                 }
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 NativeWallpaperRepository.deleteQuietly(tmpFile);
-                throw e;
+                throw (e instanceof IOException) ? (IOException) e : new IOException(safeThrowableMsg(e, "保存视频失败"), e);
             }
         } else {
-            emitProgress(id, "transcoding", 10, "检测到 " + probe.reason + "，准备自动转码…");
-            VideoTranscoder.TranscodeResult res = transcoder.transcodeUriToFile(
-                uri, sliceOffset, sliceLength, probe.durationMs, tmpFile,
-                (phase, pct, msg) -> emitProgress(id, phase, pct, msg)
-            );
-            if (res.cancelled) {
+            ensureEnoughDiskSpace(resolveExpectedSourceBytes(uri, sliceLength));
+            String srcExt = normalizeSafeVideoExt(probeFileName);
+            File tmpIn = createTempInputFile(id, srcExt);
+            extractCancelled.set(false);
+            circuitBreaker.markInFlightSync(id, title);
+            try {
+                emitProgress(id, "extracting", 6, "检测到 " + probe.reason + "，正在提取源视频…");
+                copyUriSliceToFile(uri, sliceOffset, sliceLength, tmpIn, (phase, pct, msg) -> emitProgress(id, phase, pct, msg));
+                if (extractCancelled.get()) {
+                    emitProgress(id, "cancelled", 0, "已取消转码");
+                    return null;
+                }
+                if (!tmpIn.exists() || tmpIn.length() < 256 || !VideoCompatProbe.hasValidVideoMagic(tmpIn)) {
+                    String badMsg = "源文件头损坏或不是有效视频容器";
+                    circuitBreaker.recordFailureSync(id, title, badMsg);
+                    throw new IOException(badMsg);
+                }
+
+                VideoTranscoder.TranscodeResult res = transcodeClient.transcodeFile(
+                    id, tmpIn, tmpFile, probe,
+                    (phase, pct, msg) -> emitProgress(id, phase, pct, msg)
+                );
+                if (res.cancelled || extractCancelled.get()) {
+                    NativeWallpaperRepository.deleteQuietly(tmpFile);
+                    emitProgress(id, "cancelled", 0, "已取消转码");
+                    return null;
+                }
+                if (!res.success) {
+                    NativeWallpaperRepository.deleteQuietly(tmpFile);
+                    circuitBreaker.recordFailureSync(id, title, res.errorMessage);
+                    throw new IOException(res.errorMessage);
+                }
+                if (finalFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    finalFile.delete();
+                }
+                if (!tmpFile.renameTo(finalFile)) {
+                    NativeWallpaperRepository.deleteQuietly(tmpFile);
+                    throw new IOException("转码后保存失败");
+                }
+                circuitBreaker.clearFailureSync(id);
+            } finally {
+                circuitBreaker.clearInFlightSync();
+                NativeWallpaperRepository.deleteQuietly(tmpIn);
                 NativeWallpaperRepository.deleteQuietly(tmpFile);
-                emitProgress(id, "cancelled", 0, "已取消转码");
-                return null;
-            }
-            if (!res.success) {
-                NativeWallpaperRepository.deleteQuietly(tmpFile);
-                throw new IOException(res.errorMessage);
-            }
-            if (finalFile.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                finalFile.delete();
-            }
-            if (!tmpFile.renameTo(finalFile)) {
-                NativeWallpaperRepository.deleteQuietly(tmpFile);
-                throw new IOException("转码后保存失败");
             }
         }
 
@@ -468,8 +564,13 @@ public class WallpaperBridgePlugin extends Plugin {
         ensureCoreComponents();
         String id = call.getString("id", "");
         importExecutor.execute(() -> {
-            repository.deleteRecord(id);
-            call.resolve(buildNativeListPayload());
+            try {
+                repository.deleteRecord(id);
+                circuitBreaker.clearFailureSync(id);
+                call.resolve(buildNativeListPayload());
+            } catch (Throwable t) {
+                call.reject(safeThrowableMsg(t, "删除原生壁纸失败"));
+            }
         });
     }
 
@@ -492,31 +593,57 @@ public class WallpaperBridgePlugin extends Plugin {
         }
 
         importExecutor.execute(() -> {
-            File existing = repository.getTranscodedCacheFile(id);
-            if (existing != null) {
-                streamServer.overrideFolderWithCachedFile(id, existing);
-                JSObject ret = new JSObject();
-                ret.put("id", id);
-                ret.put("mediaUrl", streamServer.buildMediaUrlWithVersion(id, existing.lastModified()));
-                ret.put("optimized", true);
-                ret.put("cached", true);
-                ret.put("storageBytes", repository.computeStorageStats().bytes);
-                call.resolve(ret);
-                return;
-            }
-
+            File tmpIn = null;
+            File tmpOut = null;
             try {
-                emitProgress(id, "probing", 4, "正在分析视频解码失败原因…");
+                File existing = repository.getTranscodedCacheFile(id);
+                if (existing != null) {
+                    streamServer.overrideFolderWithCachedFile(id, existing);
+                    JSObject ret = new JSObject();
+                    ret.put("id", id);
+                    ret.put("mediaUrl", streamServer.buildMediaUrlWithVersion(id, existing.lastModified()));
+                    ret.put("optimized", true);
+                    ret.put("cached", true);
+                    ret.put("storageBytes", repository.computeStorageStats().bytes);
+                    call.resolve(ret);
+                    return;
+                }
+
+                ensureEnoughDiskSpace(entry.sliceLength > 0 ? entry.sliceLength : resolveExpectedSourceBytes(entry.mediaUri, entry.sizeBytes));
+                String ext = guessExtFromMime(entry.mimeType, ".mp4");
+                emitProgress(id, "probing", 4, "正在分析视频格式与容器头…");
                 VideoCompatProbe.ProbeResult probe = VideoCompatProbe.probeUri(
-                    getContext(), entry.mediaUri, entry.sliceOffset, entry.sliceLength,
-                    guessExtFromMime(entry.mimeType, ".mp4")
+                    getContext(), entry.mediaUri, entry.sliceOffset, entry.sliceLength, ext
                 );
-                File tmpOut = repository.createTempFile(repository.getTranscodeCacheDir(), id, ".tmp.mp4");
-                VideoTranscoder.TranscodeResult res = transcoder.transcodeUriToFile(
-                    entry.mediaUri, entry.sliceOffset, entry.sliceLength, probe.durationMs, tmpOut,
+
+                tmpIn = createTempInputFile(id, normalizeSafeVideoExt(ext));
+                tmpOut = repository.createTempFile(repository.getTranscodeCacheDir(), id, ".tmp.mp4");
+                extractCancelled.set(false);
+                circuitBreaker.markInFlightSync(id, entry.title);
+
+                emitProgress(id, "extracting", 6, "正在提取源视频…");
+                copyUriSliceToFile(
+                    entry.mediaUri, entry.sliceOffset, entry.sliceLength, tmpIn,
                     (phase, pct, msg) -> emitProgress(id, phase, pct, msg)
                 );
-                if (res.cancelled) {
+                if (extractCancelled.get()) {
+                    emitProgress(id, "cancelled", 0, "已取消转码修复");
+                    call.reject("CANCELLED");
+                    return;
+                }
+                if (!tmpIn.exists() || tmpIn.length() < 256 || !VideoCompatProbe.hasValidVideoMagic(tmpIn)) {
+                    String badMsg = "源文件头损坏或切片无效，无法转码";
+                    circuitBreaker.recordFailureSync(id, entry.title, badMsg);
+                    emitProgress(id, "error", 0, badMsg);
+                    call.reject(badMsg);
+                    return;
+                }
+
+                VideoTranscoder.TranscodeResult res = transcodeClient.transcodeFile(
+                    id, tmpIn, tmpOut, probe,
+                    (phase, pct, msg) -> emitProgress(id, phase, pct, msg)
+                );
+                if (res.cancelled || extractCancelled.get()) {
                     NativeWallpaperRepository.deleteQuietly(tmpOut);
                     emitProgress(id, "cancelled", 0, "已取消转码修复");
                     call.reject("CANCELLED");
@@ -524,11 +651,14 @@ public class WallpaperBridgePlugin extends Plugin {
                 }
                 if (!res.success) {
                     NativeWallpaperRepository.deleteQuietly(tmpOut);
+                    circuitBreaker.recordFailureSync(id, entry.title, res.errorMessage);
                     emitProgress(id, "error", 0, res.errorMessage);
                     call.reject(res.errorMessage);
                     return;
                 }
                 File committed = repository.commitTranscodedCacheFile(id, tmpOut);
+                tmpOut = null;
+                circuitBreaker.clearFailureSync(id);
                 streamServer.overrideFolderWithCachedFile(id, committed);
                 emitProgress(id, "done", 100, "已完成转码优化并缓存");
 
@@ -537,19 +667,27 @@ public class WallpaperBridgePlugin extends Plugin {
                 ret.put("mediaUrl", streamServer.buildMediaUrlWithVersion(id, committed.lastModified()));
                 ret.put("optimized", true);
                 ret.put("cached", false);
+                ret.put("engine", res.engine);
                 ret.put("storageBytes", repository.computeStorageStats().bytes);
                 call.resolve(ret);
-            } catch (Exception e) {
-                emitProgress(id, "error", 0, e.getMessage() != null ? e.getMessage() : "转码修复失败");
-                call.reject(e.getMessage() != null ? e.getMessage() : "转码修复失败");
+            } catch (Throwable e) {
+                String msg = safeThrowableMsg(e, "转码修复失败");
+                circuitBreaker.recordFailureSync(id, entry.title, msg);
+                emitProgress(id, "error", 0, msg);
+                call.reject(msg);
+            } finally {
+                circuitBreaker.clearInFlightSync();
+                NativeWallpaperRepository.deleteQuietly(tmpIn);
+                NativeWallpaperRepository.deleteQuietly(tmpOut);
             }
         });
     }
 
     @PluginMethod
     public void cancelTranscode(PluginCall call) {
-        if (transcoder != null) {
-            transcoder.cancelActive();
+        extractCancelled.set(true);
+        if (transcodeClient != null) {
+            transcodeClient.cancelActive();
         }
         emitProgress("", "cancelled", 0, "已取消转码");
         JSObject ret = new JSObject();
@@ -561,12 +699,16 @@ public class WallpaperBridgePlugin extends Plugin {
     public void getWallpaperStorageStats(PluginCall call) {
         ensureCoreComponents();
         importExecutor.execute(() -> {
-            NativeWallpaperRepository.StorageSummary s = repository.computeStorageStats();
-            JSObject ret = new JSObject();
-            ret.put("bytes", s.bytes);
-            ret.put("nativeCount", s.nativeCount);
-            ret.put("cacheCount", s.cacheCount);
-            call.resolve(ret);
+            try {
+                NativeWallpaperRepository.StorageSummary s = repository.computeStorageStats();
+                JSObject ret = new JSObject();
+                ret.put("bytes", s.bytes);
+                ret.put("nativeCount", s.nativeCount);
+                ret.put("cacheCount", s.cacheCount);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                call.reject(safeThrowableMsg(t, "统计壁纸存储占用失败"));
+            }
         });
     }
 
@@ -582,7 +724,7 @@ public class WallpaperBridgePlugin extends Plugin {
         );
         try {
             startActivityForResult(call, intent, "onFolderPicked");
-        } catch (Exception e) {
+        } catch (Throwable e) {
             call.reject("无法打开系统文件夹选择器：" + e.getMessage());
         }
     }
@@ -608,7 +750,7 @@ public class WallpaperBridgePlugin extends Plugin {
         } catch (SecurityException se) {
             call.reject("该目录受系统沙盒保护，请选择 Download 等公共文件夹");
             return;
-        } catch (Exception e) {
+        } catch (Throwable e) {
             call.reject("授权目录失败：" + e.getMessage());
             return;
         }
@@ -623,26 +765,38 @@ public class WallpaperBridgePlugin extends Plugin {
         saveBindings(bindings);
 
         scanExecutor.execute(() -> {
-            JSObject payload = scanAllAndBuildPayload(bindings);
-            payload.put("cancelled", false);
-            payload.put("addedFolderId", folderId);
-            call.resolve(payload);
+            try {
+                JSObject payload = scanAllAndBuildPayload(bindings);
+                payload.put("cancelled", false);
+                payload.put("addedFolderId", folderId);
+                call.resolve(payload);
+            } catch (Throwable t) {
+                call.reject(safeThrowableMsg(t, "扫描文件夹失败"));
+            }
         });
     }
 
     @PluginMethod
     public void listFolderWallpapers(PluginCall call) {
         scanExecutor.execute(() -> {
-            List<BindingRecord> bindings = loadBindings();
-            call.resolve(scanAllAndBuildPayload(bindings));
+            try {
+                List<BindingRecord> bindings = loadBindings();
+                call.resolve(scanAllAndBuildPayload(bindings));
+            } catch (Throwable t) {
+                call.reject(safeThrowableMsg(t, "读取文件夹壁纸失败"));
+            }
         });
     }
 
     @PluginMethod
     public void refreshWallpaperFolders(PluginCall call) {
         scanExecutor.execute(() -> {
-            List<BindingRecord> bindings = loadBindings();
-            call.resolve(scanAllAndBuildPayload(bindings));
+            try {
+                List<BindingRecord> bindings = loadBindings();
+                call.resolve(scanAllAndBuildPayload(bindings));
+            } catch (Throwable t) {
+                call.reject(safeThrowableMsg(t, "刷新壁纸目录失败"));
+            }
         });
     }
 
@@ -665,11 +819,17 @@ public class WallpaperBridgePlugin extends Plugin {
                     Uri.parse(removed.treeUri),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 );
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // ignore
             }
         }
-        scanExecutor.execute(() -> call.resolve(scanAllAndBuildPayload(bindings)));
+        scanExecutor.execute(() -> {
+            try {
+                call.resolve(scanAllAndBuildPayload(bindings));
+            } catch (Throwable t) {
+                call.reject(safeThrowableMsg(t, "移除目录后刷新失败"));
+            }
+        });
     }
 
     // ==================== 内部工具方法 ====================
@@ -733,7 +893,7 @@ public class WallpaperBridgePlugin extends Plugin {
                 validBindings.add(b);
             } catch (SecurityException se) {
                 bindingsChanged = true;
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 validBindings.add(b);
             }
         }
@@ -795,7 +955,7 @@ public class WallpaperBridgePlugin extends Plugin {
         try {
             String t = resolver.getType(uri);
             if (t != null) mime = t;
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // ignore
         }
         String[] cols = new String[] { OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE };
@@ -811,17 +971,24 @@ public class WallpaperBridgePlugin extends Plugin {
                     size = String.valueOf(c.getLong(idxSize));
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // ignore
         }
         return new String[] { name, mime, size };
     }
 
-    private void copyUriSliceToFile(Uri uri, long sliceOffset, long sliceLength, File outFile) throws IOException {
+    private void copyUriSliceToFile(
+        Uri uri,
+        long sliceOffset,
+        long sliceLength,
+        File outFile,
+        VideoTranscoder.ProgressListener listener
+    ) throws IOException {
         try (AssetFileDescriptor afd = getContext().getContentResolver().openAssetFileDescriptor(uri, "r")) {
             if (afd == null) throw new IOException("无法打开源文件");
             long base = Math.max(0L, afd.getStartOffset());
             long relOff = Math.max(0L, sliceOffset);
+            long totalExpected = sliceLength > 0 ? sliceLength : afd.getLength();
             try (FileInputStream fis = afd.createInputStream();
                  FileOutputStream fos = new FileOutputStream(outFile)) {
                 if (relOff > 0) {
@@ -838,7 +1005,8 @@ public class WallpaperBridgePlugin extends Plugin {
                 }
                 byte[] buf = new byte[COPY_BUF_SIZE];
                 long copied = 0L;
-                while (true) {
+                int lastPct = -1;
+                while (!extractCancelled.get()) {
                     int maxRead = buf.length;
                     if (sliceLength > 0) {
                         long rem = sliceLength - copied;
@@ -849,10 +1017,76 @@ public class WallpaperBridgePlugin extends Plugin {
                     if (n < 0) break;
                     fos.write(buf, 0, n);
                     copied += n;
+                    if (listener != null && totalExpected > 0) {
+                        int pct = 6 + (int) Math.round(Math.min(1.0, (double) copied / totalExpected) * 13.0);
+                        if (pct != lastPct) {
+                            lastPct = pct;
+                            listener.onProgress("extracting", pct, "正在提取源视频（" + pct + "%）…");
+                        }
+                    }
                 }
                 fos.flush();
             }
         }
+    }
+
+    private void ensureEnoughDiskSpace(long expectedSrcBytes) throws IOException {
+        long required = Math.max(
+            MIN_FREE_SPACE_BYTES,
+            expectedSrcBytes > 0 ? (long) (expectedSrcBytes * 2.5) : MIN_FREE_SPACE_BYTES
+        );
+        long cacheFree = getContext().getCacheDir().getUsableSpace();
+        long filesFree = getContext().getFilesDir().getUsableSpace();
+        long minFree = Math.min(cacheFree, filesFree);
+        if (minFree < required) {
+            long needMb = Math.max(1L, required / (1024L * 1024L));
+            long availMb = Math.max(0L, minFree / (1024L * 1024L));
+            throw new IOException("可用存储空间不足（需要约 " + needMb + " MB，当前可用 " + availMb + " MB），请先清理空间");
+        }
+    }
+
+    private long resolveExpectedSourceBytes(Uri uri, long hintBytes) {
+        if (hintBytes > 0) return hintBytes;
+        try (AssetFileDescriptor afd = getContext().getContentResolver().openAssetFileDescriptor(uri, "r")) {
+            if (afd != null && afd.getLength() > 0) return afd.getLength();
+        } catch (Throwable ignored) {
+            // ignore
+        }
+        return -1L;
+    }
+
+    private File createTempInputFile(String id, String ext) throws IOException {
+        File inDir = new File(getContext().getCacheDir(), "wp_transcode_in");
+        if (!inDir.exists() && !inDir.mkdirs()) {
+            throw new IOException("无法创建临时解码缓存目录");
+        }
+        String safeExt = (ext != null && ext.matches("^\\.[a-z0-9]{2,5}$")) ? ext : ".mp4";
+        return NativeWallpaperRepository.resolveSafeChild(inDir, "src_" + id + "_" + System.nanoTime() + safeExt);
+    }
+
+    private static String normalizeSafeVideoExt(String fileNameOrExt) {
+        String ext = extensionOf(fileNameOrExt, ".mp4");
+        switch (ext) {
+            case ".mp4":
+            case ".m4v":
+            case ".webm":
+            case ".mov":
+            case ".mkv":
+            case ".3gp":
+            case ".ogv":
+            case ".ts":
+            case ".avi":
+                return ext;
+            default:
+                return ".mp4";
+        }
+    }
+
+    private static String safeThrowableMsg(Throwable t, String fallback) {
+        if (t == null) return fallback;
+        String m = t.getMessage();
+        if (m != null && !m.trim().isEmpty()) return m.trim();
+        return fallback + "（" + t.getClass().getSimpleName() + "）";
     }
 
     private String saveImageThumbIfNeeded(String id, File imgFile, String mime) {
@@ -869,7 +1103,7 @@ public class WallpaperBridgePlugin extends Plugin {
             opts.inSampleSize = sample;
             Bitmap bmp = BitmapFactory.decodeFile(imgFile.getAbsolutePath(), opts);
             return writeScaledThumb(id, bmp);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return "";
         }
     }
@@ -886,7 +1120,7 @@ public class WallpaperBridgePlugin extends Plugin {
                         if (!name.isEmpty()) return name;
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // 回退至视频首帧抽取
             }
         }
@@ -896,12 +1130,12 @@ public class WallpaperBridgePlugin extends Plugin {
             Bitmap frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
             if (frame == null) frame = retriever.getFrameAtTime(-1);
             return writeScaledThumb(id, frame);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return "";
         } finally {
             try {
                 retriever.release();
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // ignore
             }
         }
@@ -931,7 +1165,7 @@ public class WallpaperBridgePlugin extends Plugin {
             if (tmp.renameTo(out)) return thumbName;
             NativeWallpaperRepository.deleteQuietly(tmp);
             return "";
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return "";
         } finally {
             if (scaled != src && !scaled.isRecycled()) scaled.recycle();
@@ -998,7 +1232,7 @@ public class WallpaperBridgePlugin extends Plugin {
                     list.add(new BindingRecord(id, uri, name));
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // ignore
         }
         return list;
@@ -1013,7 +1247,7 @@ public class WallpaperBridgePlugin extends Plugin {
                 o.put("treeUri", b.treeUri);
                 o.put("displayName", b.displayName);
                 arr.put(o);
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // ignore
             }
         }
@@ -1026,15 +1260,17 @@ public class WallpaperBridgePlugin extends Plugin {
         try {
             pm.getPackageInfo(WE_PACKAGE, 0);
             return true;
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return false;
         }
     }
 
     @Override
     protected void handleOnDestroy() {
-        if (transcoder != null) {
-            transcoder.cancelActive();
+        extractCancelled.set(true);
+        if (transcodeClient != null) {
+            transcodeClient.shutdown();
+            transcodeClient = null;
         }
         if (streamServer != null) {
             streamServer.shutdown();

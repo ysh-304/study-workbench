@@ -20,10 +20,10 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 基于内置 FFmpeg (16KB 页对齐 GPL/libx264) 的动态壁纸自动转码器：
+ * 基于精简内置 FFmpeg (16KB 页对齐 + 含 libx264) 的二级软解兜底转码器（仅在 :transcoder 独立进程内运行）：
  * - 单一活动会话护栏，支持用户随时取消并清理临时文件；
- * - 强制输出全机型 WebView 100% 通杀 H.264 8-bit yuv420p High@L4.1 + faststart + 无音轨 MP4；
- * - 使用 executeWithArgumentsAsync 避免中文文件名/空格转义问题。
+ * - 显式限制解码/编码线程数与 libx264 lookahead，防止平板内存峰值触发 lmkd 强杀；
+ * - 全链路捕获 Throwable（含 NativeLoader.loadLibrary 可能抛出的 UnsatisfiedLinkError / ExceptionInInitializerError）。
  */
 public final class VideoTranscoder {
     private static final int COPY_BUF_SIZE = 64 * 1024;
@@ -37,23 +37,29 @@ public final class VideoTranscoder {
         public final boolean success;
         public final boolean cancelled;
         public final String errorMessage;
+        public final String engine;
 
-        private TranscodeResult(boolean success, boolean cancelled, String errorMessage) {
+        private TranscodeResult(boolean success, boolean cancelled, String errorMessage, String engine) {
             this.success = success;
             this.cancelled = cancelled;
             this.errorMessage = errorMessage;
+            this.engine = engine != null ? engine : "";
         }
 
-        static TranscodeResult ok() {
-            return new TranscodeResult(true, false, "");
+        public static TranscodeResult ok() {
+            return new TranscodeResult(true, false, "", "ffmpeg");
         }
 
-        static TranscodeResult cancelled() {
-            return new TranscodeResult(false, true, "已取消转码");
+        public static TranscodeResult ok(String engine) {
+            return new TranscodeResult(true, false, "", engine);
         }
 
-        static TranscodeResult fail(String msg) {
-            return new TranscodeResult(false, false, msg != null && !msg.isEmpty() ? msg : "转码失败");
+        public static TranscodeResult cancelled() {
+            return new TranscodeResult(false, true, "已取消转码", "");
+        }
+
+        public static TranscodeResult fail(String msg) {
+            return new TranscodeResult(false, false, msg != null && !msg.isEmpty() ? msg : "转码失败", "");
         }
     }
 
@@ -73,8 +79,8 @@ public final class VideoTranscoder {
         if (sid != null) {
             try {
                 FFmpegKit.cancel(sid);
-            } catch (Exception ignored) {
-                // ignore
+            } catch (Throwable ignored) {
+                // 避免 NativeLoader Error 在取消时冒泡
             }
         }
         NativeWallpaperRepository.deleteQuietly(activeTmpOut.getAndSet(null));
@@ -117,7 +123,7 @@ public final class VideoTranscoder {
         }
     }
 
-    /** 对已有本地文件执行 FFmpeg 转码输出至 tmpOutFile */
+    /** 对已有本地文件执行 FFmpeg 软解兜底转码输出至 tmpOutFile */
     public TranscodeResult transcodeFileToFile(
         File inputFile,
         long durationMs,
@@ -129,6 +135,12 @@ public final class VideoTranscoder {
         activeTmpOut.set(tmpOutFile);
         try {
             return runFfmpeg(inputFile, durationMs, tmpOutFile, listener);
+        } catch (Throwable t) {
+            NativeWallpaperRepository.deleteQuietly(tmpOutFile);
+            String msg = t.getMessage() != null && !t.getMessage().isEmpty()
+                ? t.getMessage()
+                : t.getClass().getSimpleName();
+            return TranscodeResult.fail("FFmpeg 引擎异常：" + msg);
         } finally {
             activeTmpOut.set(null);
         }
@@ -141,15 +153,19 @@ public final class VideoTranscoder {
         ProgressListener listener
     ) {
         if (listener != null) {
-            listener.onProgress("transcoding", 20, "正在转换为 WebView 兼容 H.264 视频…");
+            listener.onProgress("transcoding", 22, "正在使用 FFmpeg 软解兜底转码…");
         }
 
+        // 限制解码/编码线程数与 lookahead 缓冲，避免 8 核设备解码 4K + libx264 吃光内存触发 lmkd 强杀
         String[] args = new String[] {
             "-y",
+            "-threads", "2",
             "-i", inputFile.getAbsolutePath(),
             "-map", "0:v:0",
             "-an",
             "-c:v", "libx264",
+            "-threads", "2",
+            "-x264-params", "threads=2:lookahead-threads=1:rc-lookahead=15",
             "-pix_fmt", "yuv420p",
             "-profile:v", "high",
             "-level", "4.1",
@@ -165,34 +181,43 @@ public final class VideoTranscoder {
         AtomicReference<FFmpegSession> sessionRef = new AtomicReference<>(null);
         AtomicLong lastEmitMs = new AtomicLong(0L);
 
-        FFmpegSession session = FFmpegKit.executeWithArgumentsAsync(
-            args,
-            completed -> {
-                sessionRef.set(completed);
-                activeSessionId.compareAndSet(completed.getSessionId(), null);
-                latch.countDown();
-            },
-            log -> {
-                // 不刷爆控制台，仅在失败时取 session.getOutput() 尾部
-            },
-            statistics -> {
-                if (listener == null || cancelFlag.get()) return;
-                long now = System.currentTimeMillis();
-                long prev = lastEmitMs.get();
-                if (now - prev < PROGRESS_THROTTLE_MS) return;
-                if (!lastEmitMs.compareAndSet(prev, now)) return;
+        FFmpegSession session;
+        try {
+            session = FFmpegKit.executeWithArgumentsAsync(
+                args,
+                completed -> {
+                    sessionRef.set(completed);
+                    activeSessionId.compareAndSet(completed.getSessionId(), null);
+                    latch.countDown();
+                },
+                log -> {
+                    // 不刷爆控制台，仅在失败时取 session.getOutput() 尾部
+                },
+                statistics -> {
+                    if (listener == null || cancelFlag.get()) return;
+                    long now = System.currentTimeMillis();
+                    long prev = lastEmitMs.get();
+                    if (now - prev < PROGRESS_THROTTLE_MS) return;
+                    if (!lastEmitMs.compareAndSet(prev, now)) return;
 
-                double timeMs = statistics.getTime();
-                int pct;
-                if (durationMs > 0 && timeMs >= 0) {
-                    double ratio = Math.min(1.0, Math.max(0.0, timeMs / (double) durationMs));
-                    pct = 20 + (int) Math.round(ratio * 75.0);
-                } else {
-                    pct = 55;
+                    double timeMs = statistics.getTime();
+                    int pct;
+                    if (durationMs > 0 && timeMs >= 0) {
+                        double ratio = Math.min(1.0, Math.max(0.0, timeMs / (double) durationMs));
+                        pct = 22 + (int) Math.round(ratio * 73.0);
+                    } else {
+                        pct = 55;
+                    }
+                    listener.onProgress("transcoding", Math.min(95, pct), "FFmpeg 软解优化中（" + pct + "%）…");
                 }
-                listener.onProgress("transcoding", Math.min(95, pct), "正在优化视频编码（" + pct + "%）…");
-            }
-        );
+            );
+        } catch (Throwable t) {
+            NativeWallpaperRepository.deleteQuietly(tmpOutFile);
+            String msg = t.getMessage() != null && !t.getMessage().isEmpty()
+                ? t.getMessage()
+                : t.getClass().getSimpleName();
+            return TranscodeResult.fail("FFmpeg 加载或启动失败（" + t.getClass().getSimpleName() + "）：" + msg);
+        }
 
         activeSessionId.set(session.getSessionId());
 
@@ -218,7 +243,7 @@ public final class VideoTranscoder {
         }
         if (ReturnCode.isSuccess(rc) && tmpOutFile.exists() && tmpOutFile.length() > 0) {
             if (listener != null) listener.onProgress("finalizing", 98, "正在保存并建立缓存…");
-            return TranscodeResult.ok();
+            return TranscodeResult.ok("ffmpeg");
         }
 
         String tail = extractLogTail(finished.getOutput());

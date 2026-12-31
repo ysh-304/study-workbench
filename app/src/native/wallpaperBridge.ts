@@ -1,9 +1,11 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type {
+  CrashDiagnosticsReport,
   FolderWallpaperItem,
   NativeWallpaperItem,
   SystemWallpaperStatus,
   TranscodeProgressEvent,
+  TranscodeRecoveryState,
   WallpaperFolderBinding,
 } from '../types/models';
 
@@ -58,6 +60,8 @@ interface WallpaperBridgeNative {
   transcodeFolderWallpaper(options: { id: string }): Promise<TranscodeFolderResponse>;
   cancelTranscode(): Promise<{ ok: boolean }>;
   getWallpaperStorageStats(): Promise<WallpaperStorageStatsResponse>;
+  consumeTranscodeRecovery(): Promise<TranscodeRecoveryState>;
+  getCrashDiagnostics(): Promise<CrashDiagnosticsReport>;
   addListener(
     eventName: 'transcodeProgress',
     listenerFunc: (event: TranscodeProgressEvent) => void,
@@ -190,6 +194,45 @@ export const wallpaperBridge = {
     } catch {
       return { bytes: 0, nativeCount: 0, cacheCount: 0 };
     }
+  },
+
+  async consumeTranscodeRecovery(): Promise<TranscodeRecoveryState> {
+    if (!isNativeWallpaperSupported()) {
+      return {
+        recovered: false,
+        crashedId: '',
+        title: '',
+        reason: '',
+        crashedAt: 0,
+        failedRecords: [],
+      };
+    }
+    try {
+      return await nativePlugin.consumeTranscodeRecovery();
+    } catch {
+      return {
+        recovered: false,
+        crashedId: '',
+        title: '',
+        reason: '',
+        crashedAt: 0,
+        failedRecords: [],
+      };
+    }
+  },
+
+  async getCrashDiagnostics(): Promise<CrashDiagnosticsReport> {
+    if (!isNativeWallpaperSupported()) {
+      return {
+        hasRecords: false,
+        summary: '当前为 Web 预览环境，系统级崩溃退出日志仅在 Android 真机可采集',
+        reportText:
+          '=== 学习工作台 异常与崩溃诊断（Web 预览）===\n' +
+          '说明：Android 真机版会采集主进程与 :transcoder 子进程的未捕获异常堆栈（last_crash.txt / last_transcoder_crash.txt）、转码熔断记录与 Android 11+ ApplicationExitInfo。\n',
+        generatedAt: Date.now(),
+      };
+    }
+    return nativePlugin.getCrashDiagnostics();
   },
 
   addTranscodeProgressListener(

@@ -4,6 +4,7 @@ import {
   BUILTIN_THEME_WALLPAPERS,
   DEFAULT_WALLPAPER_SETTINGS,
   FOLLOW_GLOBAL_SCENE_ID,
+  applyTranscodeCrashRecovery,
   describeGlobalWallpaper,
   describeVideoMediaError,
   filterWallpaperItems,
@@ -15,6 +16,7 @@ import {
   normalizeWallpaperSettings,
   resolveActiveBackdrop,
 } from './wallpapers';
+import { createDefaultSettings } from '../db/defaults';
 import { resolveParticlePreset } from './scenes';
 
 describe('wallpaper core helpers', () => {
@@ -246,5 +248,32 @@ describe('wallpaper core helpers', () => {
     expect(resolveParticlePreset(FOLLOW_GLOBAL_SCENE_ID, 'rain')).toBe('rain');
     expect(BUILTIN_THEME_WALLPAPERS).toHaveLength(6);
     expect(describeGlobalWallpaper(DEFAULT_WALLPAPER_SETTINGS, [], [])).toContain('纯色');
+  });
+
+  it('recovers safely from crashed transcode ids without touching unrelated settings', () => {
+    const base = {
+      ...createDefaultSettings(),
+      dailyGoalMin: 120,
+      wallpaper: { ...DEFAULT_WALLPAPER_SETTINGS, source: 'folder' as const, selectedId: 'crash-vid-1' },
+      focusScreen: { ...createDefaultSettings().focusScreen, sceneId: 'crash-vid-1' },
+    };
+    const r1 = applyTranscodeCrashRecovery(base, 'crash-vid-1');
+    expect(r1.changed).toBe(true);
+    expect(r1.nextSettings.wallpaper.source).toBe('none');
+    expect(r1.nextSettings.wallpaper.selectedId).toBe('');
+    expect(r1.nextSettings.focusScreen.sceneId).toBe('study-snow');
+    expect(r1.nextSettings.dailyGoalMin).toBe(120);
+
+    const localBase = {
+      ...createDefaultSettings(),
+      wallpaper: { ...DEFAULT_WALLPAPER_SETTINGS, source: 'local' as const, selectedId: 'nw_deadbeef0000' },
+    };
+    const r2 = applyTranscodeCrashRecovery(localBase, 'nw_deadbeef0000');
+    expect(r2.changed).toBe(true);
+    expect(r2.nextSettings.wallpaper.source).toBe('none');
+
+    const r3 = applyTranscodeCrashRecovery(base, 'unrelated-id');
+    expect(r3.changed).toBe(false);
+    expect(r3.nextSettings).toBe(base);
   });
 });

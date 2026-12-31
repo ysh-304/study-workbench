@@ -91,6 +91,29 @@ export interface TranscodeProgressEvent {
   message: string;
 }
 
+export interface TranscodeFailedRecord {
+  id: string;
+  title: string;
+  reason: string;
+  failedAt: number;
+}
+
+export interface TranscodeRecoveryState {
+  recovered: boolean;
+  crashedId: string;
+  title: string;
+  reason: string;
+  crashedAt: number;
+  failedRecords: TranscodeFailedRecord[];
+}
+
+export interface CrashDiagnosticsReport {
+  hasRecords: boolean;
+  summary: string;
+  reportText: string;
+  generatedAt: number;
+}
+
 export interface WallpaperFolderBinding {
   folderId: string;
   displayName: string;

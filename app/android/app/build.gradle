@@ -7,8 +7,8 @@ android {
         applicationId "com.studyworkbench.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "0.5.0"
+        versionCode 7
+        versionName "0.5.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters 'arm64-v8a', 'armeabi-v7a'
@@ -18,6 +18,10 @@ android {
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
     }
     signingConfigs {
         release {
@@ -64,8 +68,12 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
-    // 16KB 页对齐 + LTS (minSdk 23) + GPL (含 libx264) 社区维护包：https://github.com/JamaisMagic/ffmpeg-kit-16KB
-    implementation 'io.github.jamaismagic.ffmpeg:ffmpeg-kit-lts-full-gpl-16kb:6.1.4'
+    // 精简 16KB 页对齐 + LTS (minSdk 23) + 含 libx264/hevc/dav1d/vpx/opus 社区维护包，且仅在 :transcoder 独立进程中加载
+    implementation 'io.github.jamaismagic.ffmpeg:ffmpeg-kit-lts-16kb:6.1.7'
+    // 一级原生硬件转码引擎（运行于 :transcoder 独立进程，优先 MediaCodec 零 FFmpeg 崩溃风险）
+    implementation 'androidx.media3:media3-transformer:1.6.1'
+    implementation 'androidx.media3:media3-effect:1.6.1'
+    implementation 'androidx.media3:media3-common:1.6.1'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
