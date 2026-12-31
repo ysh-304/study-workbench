@@ -1,8 +1,8 @@
 {
-    "version":  "0.5.4",
+    "version":  "0.6.0",
     "publishedAt":  "2026-12-31",
-    "notes":  "1. 完成前后端五阶段行为等价架构重构：Android wallpaper 模块拆分为薄路由与独立协调器/公共工具并补齐 14 项 JVM 单测；2. 前端原生桥接统一收口至 src/native，拆分 ThemeSettingsContext 与 WallpaperLibraryContext，移除聚合 useWorkbench 并接入根级与模块级 ErrorBoundary 防白屏；3. 拆分 StudyBackdrop、壁纸库、设置页、自习室与首页等巨型组件，新增 npm run check 静态安全与架构门禁；4. 保持既有本地数据、强制锁机、同源媒体流与液态玻璃效果零回归。",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.5.4/StudyWorkbench-v0.5.4.apk",
-    "apkSha256":  "8b3993ceec94ee98186184ae9af91bf32d88f76c4067e25da8ff51bdd0cfbaf1",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.5.4"
+    "notes":  "1. 自习室新增双源音乐播放器可折叠浮动窗（顶栏入口 / 迷你条 / 展开玻璃窗三态切换，Pad 支持拖拽与方向键移位，手机自动贴底安全区停靠）；2. 本机离线曲库支持 Android SAF 目录扫描、单文件私有目录导入、ID3 元数据与内嵌专辑封面解析、进度/音量/顺序单曲随机控制，以及跨页面/息屏原生前台续播与通知栏锁屏控播卡片；3. 外部音乐模式支持通过通知使用权同步网易云/QQ音乐等歌名封面进度并切歌，未授权提供免权限媒体键盲控降级，且绝不读取任何消息通知内容；4. 音乐与白噪音支持独立音量混音，本机与外部音乐通过 AudioFocus 自动互斥；强制锁机期间支持窗内控播且「打开 App」严格遵守允许应用白名单；OLED 桌钟播放中显示低亮度微移控播条。",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.6.0/StudyWorkbench-v0.6.0.apk",
+    "apkSha256":  "c4b327680eb97cacc91614473de2253b1b1468b336e4f54e350e0f2651289018",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.6.0"
 }
