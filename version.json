@@ -1,8 +1,8 @@
 {
-    "version":  "0.5.3",
+    "version":  "0.5.4",
     "publishedAt":  "2026-12-31",
-    "notes":  "1. 修复同源 HTTPS 媒体流在 Chromium WebView 下的 Range 双重跳过问题（启用 0-offset 契约 + O(1) seek/FileChannel.position 瞬时 skip），合规 MP4（含 moov 尾置）与 H.264 转码产物均可直接秒播；\n2. 新增启动 5ms /__swb_media__/selftest 内核自检（Range: bytes=4-7），自动兼容不同版本 WebView 的自动 skip / 预定位行为并记入异常诊断；\n3. 新增 0.1s 原生前置快检（probeWallpaperCompat）与 3s 加载超时守卫（支持「继续等待」），不兼容视频毫秒级弹窗提示，不再干等十几秒；\n4. 消除动态壁纸加载中或失败时 Android WebView 露出的全屏大黑圆播放图标，改用封面静态图平滑过渡并就绪后淡入。",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.5.3/StudyWorkbench-v0.5.3.apk",
-    "apkSha256":  "03b8b5be454c84cad787d68ef474d067db350e9c81ee654dd76628bbe4275aa5",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.5.3"
+    "notes":  "1. 完成前后端五阶段行为等价架构重构：Android wallpaper 模块拆分为薄路由与独立协调器/公共工具并补齐 14 项 JVM 单测；2. 前端原生桥接统一收口至 src/native，拆分 ThemeSettingsContext 与 WallpaperLibraryContext，移除聚合 useWorkbench 并接入根级与模块级 ErrorBoundary 防白屏；3. 拆分 StudyBackdrop、壁纸库、设置页、自习室与首页等巨型组件，新增 npm run check 静态安全与架构门禁；4. 保持既有本地数据、强制锁机、同源媒体流与液态玻璃效果零回归。",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.5.4/StudyWorkbench-v0.5.4.apk",
+    "apkSha256":  "8b3993ceec94ee98186184ae9af91bf32d88f76c4067e25da8ff51bdd0cfbaf1",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.5.4"
 }
