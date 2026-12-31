@@ -9,6 +9,7 @@ import type {
 } from '../types/models';
 import { DEFAULT_WALLPAPER_SETTINGS, FOLLOW_GLOBAL_SCENE_ID } from '../core/wallpapers';
 import { DEFAULT_MUSIC_PLAYER_SETTINGS } from '../core/musicPlayer';
+import { createDefaultPageLayouts } from '../core/pageLayouts';
 
 export const CURRENT_SCHEMA_VERSION = 2;
 
@@ -78,6 +79,7 @@ export function createDefaultSettings(now = Date.now()): AppSettings {
       showKpi: true,
       cards: DEFAULT_DASHBOARD_CARDS.map((card) => ({ ...card })),
     },
+    pageLayouts: createDefaultPageLayouts(),
     focusScreen: {
       sceneId: FOLLOW_GLOBAL_SCENE_ID,
       particleOverride: 'auto',

@@ -18,12 +18,13 @@ export function FocusLockSettingsSection({
   onOpenApps,
 }: FocusLockSettingsSectionProps) {
   return (
-    <section className="wb-card space-y-3.5 p-5">
-      <div className="flex items-center gap-2 text-sm font-bold text-txt">
+    <section className="wb-card flex h-full min-h-0 flex-col overflow-hidden p-4 md:p-5">
+      <div className="flex shrink-0 items-center gap-2 text-sm font-bold text-txt">
         <LockKeyhole className="h-4 w-4 text-accent" aria-hidden="true" />
         <span>专注与锁机配置</span>
       </div>
 
+      <div className="wb-scroller min-h-0 flex-1 space-y-3.5 overflow-y-auto pt-3">
       <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
         <label className="space-y-1">
           <span className="text-txt-secondary">默认番茄分钟</span>
@@ -103,6 +104,7 @@ export function FocusLockSettingsSection({
             className="h-4 w-4"
           />
         </label>
+      </div>
       </div>
     </section>
   );

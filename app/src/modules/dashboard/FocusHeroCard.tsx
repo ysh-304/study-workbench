@@ -31,7 +31,7 @@ export function FocusHeroCard() {
   const dashOffset = circumference * (1 - progress);
 
   return (
-    <section className="wb-hero-card relative flex h-full min-h-[268px] flex-col justify-between overflow-hidden rounded-[20px] p-5 text-white shadow-lg">
+    <section className="wb-hero-card relative flex h-full min-h-0 flex-col justify-between overflow-hidden rounded-[20px] p-4 text-white shadow-lg sm:p-5">
       {/* 柔和内发光装饰层 */}
       <div
         aria-hidden="true"
@@ -49,7 +49,7 @@ export function FocusHeroCard() {
       />
 
       {/* 顶部标题与状态胶囊 */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
+      <div className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-bold tracking-wide text-white/95">专注与锁机速启</h2>
         <span className="inline-flex items-center gap-1 rounded-full border border-white/18 bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white/90 backdrop-blur-sm">
           {isLocked || settings.forceLockDefault ? (
@@ -62,18 +62,18 @@ export function FocusHeroCard() {
       </div>
 
       {/* 中部大字倒计时与发光金环 */}
-      <div className="relative z-10 my-4 flex items-center justify-between gap-3">
+      <div className="relative z-10 my-2 flex min-h-0 items-center justify-between gap-3 sm:my-3">
         <div className="min-w-0 flex-1">
-          <div className="text-4xl font-bold tracking-tight text-white tabular-nums xl:text-[52px] xl:leading-none">
+          <div className="wb-hero-time font-bold tracking-tight text-white tabular-nums">
             {active ? formatTimerSeconds(displaySec) : `${settings.pomodoroFocusMin}:00`}
           </div>
-          <div className="mt-2 truncate text-xs text-blue-100/80">
+          <div className="mt-1.5 truncate text-xs text-blue-100/80">
             {active
               ? `正在进行：${active.taskTitle}`
               : `已选允许应用 ${settings.focusAllowedApps.length} 个`}
           </div>
 
-          <div className="mt-3.5 flex items-center gap-1.5 whitespace-nowrap">
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
             {QUICK_MINUTES.map((mins) => {
               const selected = !active && settings.pomodoroFocusMin === mins;
               return (
@@ -82,7 +82,7 @@ export function FocusHeroCard() {
                   type="button"
                   disabled={Boolean(active)}
                   onClick={() => void updateSettings({ pomodoroFocusMin: mins })}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition xl:px-3 xl:text-xs ${
+                  className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium tabular-nums transition xl:px-3 xl:text-xs ${
                     selected
                       ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-300/60'
                       : 'border border-white/18 bg-white/10 text-white/85 hover:bg-white/18'
@@ -95,8 +95,8 @@ export function FocusHeroCard() {
           </div>
         </div>
 
-        {/* 右侧发光暖琥珀金圆环 */}
-        <div className="relative hidden h-[104px] w-[104px] shrink-0 items-center justify-center sm:flex xl:h-[124px] xl:w-[124px]">
+        {/* 右侧发光暖琥珀金圆环（依据容器宽度自适应显隐） */}
+        <div className="wb-hero-ring relative h-[104px] w-[104px] shrink-0 items-center justify-center xl:h-[116px] xl:w-[116px]">
           <div
             aria-hidden="true"
             className="absolute inset-2 rounded-full"

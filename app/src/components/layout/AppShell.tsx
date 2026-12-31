@@ -56,6 +56,8 @@ export function AppShell({
     setIsImmersive,
     sidebarCollapsed,
     toggleSidebarCollapsed,
+    editingLayoutPage,
+    setEditingLayoutPage,
     dashboardEditMode,
     setDashboardEditMode,
     setCommandPaletteOpen,
@@ -257,6 +259,18 @@ export function AppShell({
                       <span className="hidden sm:inline">自定义首页</span>
                     </>
                   )}
+                </button>
+              )}
+
+              {activeModule !== 'dashboard' && editingLayoutPage === activeModule && (
+                <button
+                  type="button"
+                  onClick={() => setEditingLayoutPage(null)}
+                  aria-label="完成页面布局"
+                  className="touch-min inline-flex h-9 items-center gap-1.5 rounded-full border border-accent bg-accent px-3 text-xs font-semibold text-white transition hover:bg-accent-hover"
+                >
+                  <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">完成布局</span>
                 </button>
               )}
             </div>

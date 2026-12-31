@@ -52,9 +52,10 @@ export function FocusGuardPanel({
   onRequestAccessibility,
 }: FocusGuardPanelProps) {
   return (
-    <section className={`${glassCardClass} space-y-4 p-5 md:p-6 lg:col-span-5`}>
-      <h2 className="text-sm font-bold text-txt">守护与自定义细节</h2>
+    <section className={`${glassCardClass} flex h-full min-h-0 flex-col overflow-hidden p-4 md:p-5`}>
+      <h2 className="shrink-0 text-sm font-bold text-txt">守护与自定义细节</h2>
 
+      <div className="wb-scroller min-h-0 flex-1 space-y-4 overflow-y-auto pt-3">
       <div className="space-y-3">
         <div className="flex items-center justify-between gap-3 rounded-2xl bg-elevated px-3.5 py-3">
           <div className="flex items-center gap-2.5">
@@ -204,6 +205,7 @@ export function FocusGuardPanel({
           </div>
         </div>
       )}
+      </div>
     </section>
   );
 }

@@ -12,6 +12,7 @@ import { launchNativeApp } from '../../native/focusGuardBridge';
 import { isNativePlatform } from '../../native/platform';
 import type { FocusMode } from '../../types/models';
 import { getLocalDateKey } from '../../utils/dateStats';
+import { EditableCardGrid } from '../../components/common/EditableCardGrid';
 import { PinLockModal } from '../../components/common/PinLockModal';
 import { AllowedAppsModal } from './AllowedAppsModal';
 import { FocusGuardPanel } from './FocusGuardPanel';
@@ -228,87 +229,104 @@ export function FocusStudioView() {
           onLaunchAllowedApp={(pkg, name) => void handleLaunchAllowedApp(pkg, name)}
         />
       ) : (
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-7">
-            <FocusTimerPanel
-              glassCardClass={GLASS_CARD_CLASS}
-              active={active}
-              displaySec={displaySec}
-              progress={progress}
-              mode={mode}
-              durationMin={durationMin}
-              taskId={taskId}
-              subjectId={subjectId}
-              customTitle={customTitle}
-              soundLabel={soundLabel}
-              tasks={tasks}
-              todayPendingTasks={todayPendingTasks}
-              subjects={subjects}
-              pomodoroFocusMin={settings.pomodoroFocusMin}
-              customCountdownMin={settings.customCountdownMin}
-              onSelectMode={(nextMode, suggestedMin) => {
-                setMode(nextMode);
-                if (suggestedMin !== undefined) setDurationMin(suggestedMin);
-              }}
-              onDurationChange={setDurationMin}
-              onTaskChange={(nextId, nextSubjectId) => {
-                setTaskId(nextId);
-                if (nextSubjectId) setSubjectId(nextSubjectId);
-              }}
-              onSubjectChange={setSubjectId}
-              onCustomTitleChange={setCustomTitle}
-              onOpenSceneDrawer={() => setSceneDrawerOpen(true)}
-              onEnterImmersive={() => setIsImmersive(true)}
-              onStart={() => void handleStart()}
-              onPauseOrResume={handlePauseOrResume}
-              onFinish={() => requestGuardedAction('finish', '提前结算')}
-              onOpenDeskClock={() => setDeskClockOpen(true)}
-              onSimulateWebLock={simulateWebLockOverlay}
-            />
-
-            <FocusMusicCard
-              glassCardClass={GLASS_CARD_CLASS}
-              variant="panel"
-              isForceLockActive={Boolean(active?.forceLock)}
-              allowedApps={active?.allowedApps ?? settings.focusAllowedApps}
-            />
-          </div>
-
-          <FocusGuardPanel
-            glassCardClass={GLASS_CARD_CLASS}
-            active={active}
-            mode={mode}
-            settings={settings}
-            strictMode={strictMode}
-            forceLock={forceLock}
-            lockMotto={lockMotto}
-            perms={perms}
-            onToggleStrictMode={(checked) => {
-              setStrictMode(checked);
-              void updateSettings({ strictModeDefault: checked });
-            }}
-            onSelectGraceSec={(sec) => void updateSettings({ leaveGraceSec: sec })}
-            onToggleForceLock={(checked) => {
-              setForceLock(checked);
-              void updateSettings({ forceLockDefault: checked });
-            }}
-            onTogglePinMode={() =>
-              void updateSettings({
-                focusLockPinMode: settings.focusLockPinMode === 'random' ? 'custom' : 'random',
-              })
-            }
-            onOpenPinSetup={() =>
-              setPinModal({ open: true, mode: 'setup', actionLabel: '设置密码' })
-            }
-            onOpenMottoModal={() => setMottoModalOpen(true)}
-            onOpenAppsModal={() => setAppsModalOpen(true)}
-            onRequestNotification={requestNotification}
-            onRequestOverlay={requestOverlay}
-            onRequestUsageAccess={requestUsageAccess}
-            onRequestBatteryUnrestricted={requestBatteryUnrestricted}
-            onRequestAccessibility={requestAccessibility}
-          />
-        </div>
+        <EditableCardGrid
+          pageId="focus"
+          items={[
+            {
+              id: 'focus:timer',
+              title: '专注计时器',
+              render: () => (
+                <FocusTimerPanel
+                  glassCardClass={GLASS_CARD_CLASS}
+                  active={active}
+                  displaySec={displaySec}
+                  progress={progress}
+                  mode={mode}
+                  durationMin={durationMin}
+                  taskId={taskId}
+                  subjectId={subjectId}
+                  customTitle={customTitle}
+                  soundLabel={soundLabel}
+                  tasks={tasks}
+                  todayPendingTasks={todayPendingTasks}
+                  subjects={subjects}
+                  pomodoroFocusMin={settings.pomodoroFocusMin}
+                  customCountdownMin={settings.customCountdownMin}
+                  onSelectMode={(nextMode, suggestedMin) => {
+                    setMode(nextMode);
+                    if (suggestedMin !== undefined) setDurationMin(suggestedMin);
+                  }}
+                  onDurationChange={setDurationMin}
+                  onTaskChange={(nextId, nextSubjectId) => {
+                    setTaskId(nextId);
+                    if (nextSubjectId) setSubjectId(nextSubjectId);
+                  }}
+                  onSubjectChange={setSubjectId}
+                  onCustomTitleChange={setCustomTitle}
+                  onOpenSceneDrawer={() => setSceneDrawerOpen(true)}
+                  onEnterImmersive={() => setIsImmersive(true)}
+                  onStart={() => void handleStart()}
+                  onPauseOrResume={handlePauseOrResume}
+                  onFinish={() => requestGuardedAction('finish', '提前结算')}
+                  onOpenDeskClock={() => setDeskClockOpen(true)}
+                  onSimulateWebLock={simulateWebLockOverlay}
+                />
+              ),
+            },
+            {
+              id: 'focus:music',
+              title: '学习背景音乐',
+              render: () => (
+                <FocusMusicCard
+                  glassCardClass={GLASS_CARD_CLASS}
+                  variant="panel"
+                  isForceLockActive={Boolean(active?.forceLock)}
+                  allowedApps={active?.allowedApps ?? settings.focusAllowedApps}
+                />
+              ),
+            },
+            {
+              id: 'focus:guard',
+              title: '专注守护与锁机',
+              render: () => (
+                <FocusGuardPanel
+                  glassCardClass={GLASS_CARD_CLASS}
+                  active={active}
+                  mode={mode}
+                  settings={settings}
+                  strictMode={strictMode}
+                  forceLock={forceLock}
+                  lockMotto={lockMotto}
+                  perms={perms}
+                  onToggleStrictMode={(checked) => {
+                    setStrictMode(checked);
+                    void updateSettings({ strictModeDefault: checked });
+                  }}
+                  onSelectGraceSec={(sec) => void updateSettings({ leaveGraceSec: sec })}
+                  onToggleForceLock={(checked) => {
+                    setForceLock(checked);
+                    void updateSettings({ forceLockDefault: checked });
+                  }}
+                  onTogglePinMode={() =>
+                    void updateSettings({
+                      focusLockPinMode: settings.focusLockPinMode === 'random' ? 'custom' : 'random',
+                    })
+                  }
+                  onOpenPinSetup={() =>
+                    setPinModal({ open: true, mode: 'setup', actionLabel: '设置密码' })
+                  }
+                  onOpenMottoModal={() => setMottoModalOpen(true)}
+                  onOpenAppsModal={() => setAppsModalOpen(true)}
+                  onRequestNotification={requestNotification}
+                  onRequestOverlay={requestOverlay}
+                  onRequestUsageAccess={requestUsageAccess}
+                  onRequestBatteryUnrestricted={requestBatteryUnrestricted}
+                  onRequestAccessibility={requestAccessibility}
+                />
+              ),
+            },
+          ]}
+        />
       )}
 
       {sceneDrawerOpen && (

@@ -19,6 +19,25 @@ export interface DashboardCardConfig {
   rows: 1 | 2;
 }
 
+export type PageLayoutsMap = Partial<Record<EditablePageId, PageGridLayout>>;
+
+export type EditablePageId = 'dashboard' | 'focus' | 'todos' | 'notes' | 'checkin' | 'settings';
+export type GridBreakpointKey = 'wide' | 'compact';
+
+export interface CardGridRect {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  visible?: boolean;
+}
+
+export interface PageGridLayout {
+  wide: CardGridRect[];
+  compact: CardGridRect[];
+}
+
 export interface DashboardSettings {
   showKpi: boolean;
   cards: DashboardCardConfig[];
@@ -173,6 +192,7 @@ export interface AppSettings {
   wallpaper: GlobalWallpaperSettings;
   enabledModules: BuiltinToggleableModuleId[];
   dashboard: DashboardSettings;
+  pageLayouts?: PageLayoutsMap;
   focusScreen: FocusScreenSettings;
   defaultFocusMode: FocusMode;
   pomodoroFocusMin: number;

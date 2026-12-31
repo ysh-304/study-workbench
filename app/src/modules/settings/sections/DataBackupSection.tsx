@@ -37,8 +37,8 @@ export function DataBackupSection({
   const importRef = useRef<HTMLInputElement | null>(null);
 
   return (
-    <section className="wb-card space-y-4 p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-bold text-txt">
+    <section className="wb-card flex h-full min-h-0 flex-col overflow-hidden p-4 md:p-5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-sm font-bold text-txt">
         <div className="flex items-center gap-2">
           <span>数据与备份</span>
           <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-semibold text-accent tabular-nums">
@@ -74,6 +74,7 @@ export function DataBackupSection({
         </button>
       </div>
 
+      <div className="wb-scroller min-h-0 flex-1 space-y-4 overflow-y-auto pt-3">
       <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
         <div className="rounded-xl bg-elevated p-3">
           <div className="text-txt-muted">结构数据</div>
@@ -216,6 +217,7 @@ export function DataBackupSection({
             <span>清空全部数据</span>
           </button>
         )}
+      </div>
       </div>
     </section>
   );

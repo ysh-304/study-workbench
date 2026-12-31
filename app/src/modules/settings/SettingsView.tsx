@@ -9,6 +9,7 @@ import {
 } from '../../context/WorkbenchContext';
 import type { StorageStats } from '../../types/models';
 import { downloadBackupJson, validateBackupPayload } from '../../utils/backup';
+import { EditableCardGrid } from '../../components/common/EditableCardGrid';
 import { PinLockModal } from '../../components/common/PinLockModal';
 import type { AppUpdaterController } from '../../hooks/useAppUpdater';
 import { AllowedAppsModal } from '../focus/AllowedAppsModal';
@@ -104,50 +105,76 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
   };
 
   return (
-    <div className="space-y-4">
-      <ModuleOrderSection
-        enabledModules={settings.enabledModules}
-        onChange={(enabledModules) => void updateSettings({ enabledModules })}
-      />
-
-      <ThemeWallpaperQuickSection
-        theme={settings.theme}
-        accentColor={settings.accentColor}
-        effectiveTheme={effectiveTheme}
-        wallpaper={settings.wallpaper}
-        nativeWallpapers={nativeWallpapers}
-        mediaBlobs={mediaBlobs}
-        mediaUrlMap={mediaUrlMap}
-        folderWallpapers={folderWallpapers}
-        isForceLockActive={isForceLockActive}
-        onChangeTheme={(theme) => void updateSettings({ theme })}
-        onChangeAccent={(accentColor) => void updateSettings({ accentColor })}
-        onSelectWallpaper={(source, id) =>
-          void selectGlobalWallpaper(source, id, { isForceLockActive })
-        }
-        onOpenStudio={() => setWallpaperOpen(true)}
-      />
-
-      <FocusLockSettingsSection
-        settings={settings}
-        onUpdate={(patch) => void updateSettings(patch)}
-        onOpenPin={() => setPinOpen(true)}
-        onOpenMotto={() => setMottoOpen(true)}
-        onOpenApps={() => setAppsOpen(true)}
-      />
-
-      <DataBackupSection
-        updater={updater}
-        storageStats={storageStats}
-        nativeWallpapers={nativeWallpapers}
-        mediaBlobs={mediaBlobs}
-        isForceLockActive={isForceLockActive}
-        onDeleteNativeWallpaper={(id) => void deleteNativeWallpaper(id)}
-        onDeleteMediaBlob={(id) => void deleteMediaBlob(id)}
-        onExportBackup={() => downloadBackupJson(getRawSnapshot())}
-        onImportBackupFile={(file) => void handleImport(file)}
-        onOpenDiagnostics={() => setDiagOpen(true)}
-        onClearAllData={() => void clearAllData()}
+    <>
+      <EditableCardGrid
+        pageId="settings"
+        items={[
+          {
+            id: 'settings:modules',
+            title: '模块开关与排序',
+            render: () => (
+              <ModuleOrderSection
+                enabledModules={settings.enabledModules}
+                onChange={(enabledModules) => void updateSettings({ enabledModules })}
+              />
+            ),
+          },
+          {
+            id: 'settings:theme',
+            title: '主题与全局壁纸',
+            render: () => (
+              <ThemeWallpaperQuickSection
+                theme={settings.theme}
+                accentColor={settings.accentColor}
+                effectiveTheme={effectiveTheme}
+                wallpaper={settings.wallpaper}
+                nativeWallpapers={nativeWallpapers}
+                mediaBlobs={mediaBlobs}
+                mediaUrlMap={mediaUrlMap}
+                folderWallpapers={folderWallpapers}
+                isForceLockActive={isForceLockActive}
+                onChangeTheme={(theme) => void updateSettings({ theme })}
+                onChangeAccent={(accentColor) => void updateSettings({ accentColor })}
+                onSelectWallpaper={(source, id) =>
+                  void selectGlobalWallpaper(source, id, { isForceLockActive })
+                }
+                onOpenStudio={() => setWallpaperOpen(true)}
+              />
+            ),
+          },
+          {
+            id: 'settings:focus',
+            title: '专注与锁机配置',
+            render: () => (
+              <FocusLockSettingsSection
+                settings={settings}
+                onUpdate={(patch) => void updateSettings(patch)}
+                onOpenPin={() => setPinOpen(true)}
+                onOpenMotto={() => setMottoOpen(true)}
+                onOpenApps={() => setAppsOpen(true)}
+              />
+            ),
+          },
+          {
+            id: 'settings:backup',
+            title: '数据与备份',
+            render: () => (
+              <DataBackupSection
+                updater={updater}
+                storageStats={storageStats}
+                nativeWallpapers={nativeWallpapers}
+                mediaBlobs={mediaBlobs}
+                isForceLockActive={isForceLockActive}
+                onDeleteNativeWallpaper={(id) => void deleteNativeWallpaper(id)}
+                onDeleteMediaBlob={(id) => void deleteMediaBlob(id)}
+                onExportBackup={() => downloadBackupJson(getRawSnapshot())}
+                onImportBackupFile={(file) => void handleImport(file)}
+                onOpenDiagnostics={() => setDiagOpen(true)}
+                onClearAllData={() => void clearAllData()}
+              />
+            ),
+          },
+        ]}
       />
 
       <PinLockModal
@@ -181,6 +208,6 @@ export function SettingsView({ updater }: { updater: AppUpdaterController }) {
         </Suspense>
       )}
       <CrashDiagnosticsModal open={diagOpen} onClose={() => setDiagOpen(false)} />
-    </div>
+    </>
   );
 }

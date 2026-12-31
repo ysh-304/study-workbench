@@ -202,9 +202,9 @@ export function FocusMusicCard({
   return (
     <section
       aria-label="自习室常驻音乐播放器"
-      className={`${glassCardClass} space-y-3.5 p-4 md:p-5 text-txt`}
+      className={`${glassCardClass} flex h-full min-h-0 flex-col overflow-hidden p-4 md:p-5 text-txt`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-accent-soft text-accent">
             <Music2 className="h-4 w-4" aria-hidden="true" />
@@ -274,14 +274,16 @@ export function FocusMusicCard({
         </div>
       </div>
 
-      {sourceMode === 'local' ? (
-        <MusicLocalTab />
-      ) : (
-        <MusicExternalTab
-          isForceLockActive={isForceLockActive}
-          allowedApps={allowedApps}
-        />
-      )}
+      <div className="wb-scroller min-h-0 flex-1 overflow-y-auto pt-3">
+        {sourceMode === 'local' ? (
+          <MusicLocalTab />
+        ) : (
+          <MusicExternalTab
+            isForceLockActive={isForceLockActive}
+            allowedApps={allowedApps}
+          />
+        )}
+      </div>
     </section>
   );
 }

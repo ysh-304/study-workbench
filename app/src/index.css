@@ -149,7 +149,7 @@ img, video {
   }
 }
 
-/* Bento 卡片容器查询 */
+/* Bento 卡片容器查询与自由网格辅助样式 */
 .bento-card-container {
   container-type: inline-size;
   container-name: bento;
@@ -161,12 +161,56 @@ img, video {
   gap: 0.75rem;
 }
 
+.wb-hero-time {
+  font-size: clamp(1.75rem, 11cqi, 3.1rem);
+  line-height: 1.04;
+}
+
+.wb-hero-ring {
+  display: none;
+}
+
+@container bento (inline-size >= 22rem) {
+  .wb-hero-ring {
+    display: flex;
+  }
+}
+
+.wb-kpi-value {
+  font-size: clamp(1rem, 13cqi, 1.35rem);
+  line-height: 1.15;
+}
+
+.wb-checkin-dot {
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+}
+
+@container bento (inline-size < 16rem) {
+  .wb-checkin-dot {
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+  }
+}
+
 @container bento (inline-size > 30rem) {
   .bento-adaptive-row {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
   }
+}
+
+.wb-card-editing-content {
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.wb-no-callout {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* 页面切换动画仅使用 backwards，避免动画终态保留 transform 破坏定位上下文 */

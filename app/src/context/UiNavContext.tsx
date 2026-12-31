@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { ModuleId } from '../types/models';
+import type { EditablePageId, ModuleId } from '../types/models';
 
 export interface ToastMessage {
   id: string;
@@ -25,6 +25,7 @@ interface UiNavContextValue {
   activeModule: ModuleId;
   isImmersive: boolean;
   sidebarCollapsed: boolean;
+  editingLayoutPage: EditablePageId | null;
   dashboardEditMode: boolean;
   commandPaletteOpen: boolean;
   pendingFocusTaskId: string | null;
@@ -32,6 +33,7 @@ interface UiNavContextValue {
   setActiveModule: (moduleId: ModuleId) => void;
   setIsImmersive: (immersive: boolean) => void;
   toggleSidebarCollapsed: () => void;
+  setEditingLayoutPage: (page: EditablePageId | null) => void;
   setDashboardEditMode: (edit: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setSelectedNoteId: (id: string | null) => void;
@@ -51,11 +53,11 @@ function makeToastId(): string {
 export function UiNavProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [activeModule, setActiveModuleState] = useState<ModuleId>('dashboard');
-  const [isImmersive, setIsImmersive] = useState(false);
+  const [isImmersive, setIsImmersiveState] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => typeof window !== 'undefined' && window.innerWidth >= 768 && window.innerWidth < 1024,
   );
-  const [dashboardEditMode, setDashboardEditMode] = useState(false);
+  const [editingLayoutPage, setEditingLayoutPage] = useState<EditablePageId | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [pendingFocusTaskId, setPendingFocusTaskId] = useState<string | null>(null);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
@@ -90,10 +92,20 @@ export function UiNavProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const setIsImmersive = useCallback((immersive: boolean) => {
+    setIsImmersiveState(immersive);
+    if (immersive) setEditingLayoutPage(null);
+  }, []);
+
   const setActiveModule = useCallback((moduleId: ModuleId) => {
     setActiveModuleState(moduleId);
-    if (moduleId !== 'focus') setIsImmersive(false);
-    if (moduleId !== 'dashboard') setDashboardEditMode(false);
+    if (moduleId !== 'focus') setIsImmersiveState(false);
+    setEditingLayoutPage(null);
+  }, []);
+
+  const dashboardEditMode = editingLayoutPage === 'dashboard';
+  const setDashboardEditMode = useCallback((edit: boolean) => {
+    setEditingLayoutPage(edit ? 'dashboard' : null);
   }, []);
 
   const toggleSidebarCollapsed = useCallback(() => setSidebarCollapsed((v) => !v), []);
@@ -111,6 +123,7 @@ export function UiNavProvider({ children }: { children: ReactNode }) {
       activeModule,
       isImmersive,
       sidebarCollapsed,
+      editingLayoutPage,
       dashboardEditMode,
       commandPaletteOpen,
       pendingFocusTaskId,
@@ -118,6 +131,7 @@ export function UiNavProvider({ children }: { children: ReactNode }) {
       setActiveModule,
       setIsImmersive,
       toggleSidebarCollapsed,
+      setEditingLayoutPage,
       setDashboardEditMode,
       setCommandPaletteOpen,
       setSelectedNoteId,
@@ -129,10 +143,13 @@ export function UiNavProvider({ children }: { children: ReactNode }) {
       clearPendingFocusTask,
       commandPaletteOpen,
       dashboardEditMode,
+      editingLayoutPage,
       isImmersive,
       pendingFocusTaskId,
       selectedNoteId,
       setActiveModule,
+      setDashboardEditMode,
+      setIsImmersive,
       sidebarCollapsed,
       toggleSidebarCollapsed,
     ],

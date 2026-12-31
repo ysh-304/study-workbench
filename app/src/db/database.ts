@@ -18,6 +18,7 @@ import {
 } from './defaults';
 import { normalizeWallpaperSettings } from '../core/wallpapers';
 import { normalizeMusicPlayerSettings } from '../core/musicPlayer';
+import { normalizePageLayoutsMap } from '../core/pageLayouts';
 
 const DB_NAME = 'study_workbench_db';
 const DB_VERSION = 1;
@@ -199,14 +200,17 @@ export async function loadWorkbenchData(): Promise<LoadedWorkbenchData> {
     checkins = checkins.filter((c) => !delCheckins.has(c.dateKey));
   }
 
+  const mergedDashboard = {
+    ...createDefaultSettings().dashboard,
+    ...(settings.dashboard ?? {}),
+  };
+
   const mergedSettings: AppSettings = {
     ...createDefaultSettings(),
     ...settings,
     wallpaper: normalizeWallpaperSettings(settings.wallpaper),
-    dashboard: {
-      ...createDefaultSettings().dashboard,
-      ...(settings.dashboard ?? {}),
-    },
+    dashboard: mergedDashboard,
+    pageLayouts: normalizePageLayoutsMap(settings.pageLayouts, mergedDashboard),
     focusScreen: {
       ...createDefaultSettings().focusScreen,
       ...(settings.focusScreen ?? {}),

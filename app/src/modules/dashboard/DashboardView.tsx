@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
-  filterVisibleCardsByModules,
-  isCardModuleEnabled,
-  normalizeDashboardCards,
-} from '../../core/moduleRegistry';
+  EditableCardGrid,
+  type EditableCardItem,
+} from '../../components/common/EditableCardGrid';
+import { isPageCardEnabledByModules } from '../../core/pageLayouts';
 import {
   useStudyData,
   useThemeSettings,
@@ -16,12 +16,19 @@ import {
   computeFocusStats,
   getLocalDateKey,
 } from '../../utils/dateStats';
-import { DashboardBentoGrid } from './DashboardBentoGrid';
-import { DashboardEditGrid } from './DashboardEditGrid';
+import {
+  DashboardHeatmapCard,
+  DashboardKpiFocusCard,
+  DashboardKpiStreakCard,
+  DashboardNotesCard,
+  DashboardTodosCard,
+} from './DashboardCards';
 import { DashboardNotesList, DashboardTodosList } from './DashboardQuickLists';
+import { FocusHeroCard } from './FocusHeroCard';
+import { WeeklyCheckinCard } from './WeeklyCheckinCard';
 
 export function DashboardView() {
-  const { settings, updateSettings } = useThemeSettings();
+  const { settings } = useThemeSettings();
   const {
     subjects,
     subjectMap,
@@ -33,7 +40,7 @@ export function DashboardView() {
     saveCheckin,
     startFocusForTask,
   } = useStudyData();
-  const { dashboardEditMode, setDashboardEditMode, setActiveModule, setSelectedNoteId } = useUiNav();
+  const { setActiveModule, setSelectedNoteId } = useUiNav();
   const { pushToast } = useToastActions();
 
   const [quickTask, setQuickTask] = useState('');
@@ -53,27 +60,12 @@ export function DashboardView() {
   const doneTodayCount = todayTasks.filter((t) => t.completed).length;
   const todayCheckedIn = checkedDateKeys.has(todayKey);
 
-  const normalizedCards = useMemo(
-    () => normalizeDashboardCards(settings.dashboard.cards),
-    [settings.dashboard.cards],
-  );
-  const visibleCardIds = useMemo(
-    () =>
-      new Set(
-        filterVisibleCardsByModules(normalizedCards, settings.enabledModules).map((c) => c.id),
-      ),
-    [normalizedCards, settings.enabledModules],
-  );
-  const editableCards = useMemo(
-    () => normalizedCards.filter((card) => isCardModuleEnabled(card.id, settings.enabledModules)),
-    [normalizedCards, settings.enabledModules],
-  );
+  const focusDeltaText =
+    focusCompare.deltaPercent !== null
+      ? `${focusCompare.deltaPercent >= 0 ? '+' : ''}${focusCompare.deltaPercent}% 比昨日`
+      : `目标 ${settings.dailyGoalMin} 分钟`;
 
-  const updateCards = (cards: typeof normalizedCards) => {
-    void updateSettings({
-      dashboard: { ...settings.dashboard, cards },
-    });
-  };
+  const streakSubText = todayCheckedIn ? '保持状态' : streak > 0 ? '今日待续签' : '今日开始打卡';
 
   const handleQuickAddTask = async () => {
     const title = quickTask.trim();
@@ -110,84 +102,138 @@ export function DashboardView() {
     pushToast('今日打卡完成', 'success');
   };
 
-  const todosNode = (
-    <DashboardTodosList
-      todayTasks={todayTasks}
-      subjectMap={subjectMap}
-      quickTask={quickTask}
-      onQuickTaskChange={setQuickTask}
-      onQuickAdd={() => void handleQuickAddTask()}
-      onToggleComplete={(task) =>
-        void saveTask({
-          ...task,
-          completed: !task.completed,
-          completedAt: !task.completed ? Date.now() : undefined,
-          updatedAt: Date.now(),
-        })
-      }
-      onStartFocus={startFocusForTask}
-    />
-  );
-
-  const notesNode = (
-    <DashboardNotesList
-      notes={notes}
-      onOpenNotesModule={() => setActiveModule('notes')}
-      onOpenNote={(noteId) => {
-        setSelectedNoteId(noteId);
-        setActiveModule('notes');
-      }}
-    />
-  );
-
-  if (dashboardEditMode) {
-    return (
-      <DashboardEditGrid
-        normalizedCards={normalizedCards}
-        editableCards={editableCards}
-        showKpi={settings.dashboard.showKpi}
-        streak={streak}
-        todayEffectiveSec={focusStats.todayEffectiveSec}
-        dailyGoalMin={settings.dailyGoalMin}
-        sessions={sessions}
-        checkins={checkins}
-        todosNode={todosNode}
-        notesNode={notesNode}
-        onUpdateCards={updateCards}
-        onToggleKpi={() =>
-          void updateSettings({
-            dashboard: { ...settings.dashboard, showKpi: !settings.dashboard.showKpi },
-          })
-        }
-        onExitEdit={() => setDashboardEditMode(false)}
-      />
+  const items = useMemo<EditableCardItem[]>(() => {
+    const all: EditableCardItem[] = [
+      {
+        id: 'dashboard:focus',
+        title: '专注与锁机速启',
+        render: () => <FocusHeroCard />,
+      },
+      {
+        id: 'dashboard:checkin',
+        title: '今日打卡',
+        render: () => (
+          <WeeklyCheckinCard
+            todayKey={todayKey}
+            checkedDateKeys={checkedDateKeys}
+            streak={streak}
+            todayCheckedIn={todayCheckedIn}
+            onCheckin={() => void handleQuickCheckin()}
+          />
+        ),
+      },
+      {
+        id: 'dashboard:kpi-focus',
+        title: '今日专注',
+        render: () => (
+          <DashboardKpiFocusCard
+            focusTodayMinutes={focusCompare.todayMinutes}
+            focusDeltaText={focusDeltaText}
+          />
+        ),
+      },
+      {
+        id: 'dashboard:kpi-streak',
+        title: '连续打卡',
+        render: () => <DashboardKpiStreakCard streak={streak} streakSubText={streakSubText} />,
+      },
+      {
+        id: 'dashboard:heatmap',
+        title: '学习热力图',
+        render: () => (
+          <DashboardHeatmapCard
+            focusTotalYearHours={focusCompare.totalYearHours}
+            focusTotalCount={focusStats.totalCount}
+            focusCompletionRate={focusStats.completionRate}
+            sessions={sessions}
+            checkins={checkins}
+            onOpenCheckinModule={() => setActiveModule('checkin')}
+          />
+        ),
+      },
+      {
+        id: 'dashboard:todos',
+        title: '今日待办',
+        render: () => (
+          <DashboardTodosCard
+            doneTodayCount={doneTodayCount}
+            todayTasksCount={todayTasks.length}
+            onOpenTodosModule={() => setActiveModule('todos')}
+          >
+            <DashboardTodosList
+              todayTasks={todayTasks}
+              subjectMap={subjectMap}
+              quickTask={quickTask}
+              onQuickTaskChange={setQuickTask}
+              onQuickAdd={() => void handleQuickAddTask()}
+              onToggleComplete={(task) =>
+                void saveTask({
+                  ...task,
+                  completed: !task.completed,
+                  completedAt: !task.completed ? Date.now() : undefined,
+                  updatedAt: Date.now(),
+                })
+              }
+              onStartFocus={startFocusForTask}
+            />
+          </DashboardTodosCard>
+        ),
+      },
+      {
+        id: 'dashboard:notes',
+        title: '知识笔记',
+        render: () => (
+          <DashboardNotesCard onOpenNotesModule={() => setActiveModule('notes')}>
+            <DashboardNotesList
+              notes={notes}
+              onOpenNotesModule={() => setActiveModule('notes')}
+              onOpenNote={(noteId) => {
+                setSelectedNoteId(noteId);
+                setActiveModule('notes');
+              }}
+            />
+          </DashboardNotesCard>
+        ),
+      },
+    ];
+    return all.filter((item) =>
+      isPageCardEnabledByModules('dashboard', item.id, settings.enabledModules),
     );
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    checkedDateKeys,
+    checkins,
+    doneTodayCount,
+    focusCompare.todayMinutes,
+    focusCompare.totalYearHours,
+    focusDeltaText,
+    focusStats.completionRate,
+    focusStats.totalCount,
+    notes,
+    quickTask,
+    sessions,
+    setActiveModule,
+    setSelectedNoteId,
+    settings.enabledModules,
+    startFocusForTask,
+    streak,
+    streakSubText,
+    subjectMap,
+    todayCheckedIn,
+    todayKey,
+    todayTasks,
+  ]);
 
   return (
-    <DashboardBentoGrid
-      visibleCardIds={visibleCardIds}
-      showKpi={settings.dashboard.showKpi}
-      todayKey={todayKey}
-      checkedDateKeys={checkedDateKeys}
-      streak={streak}
-      todayCheckedIn={todayCheckedIn}
-      dailyGoalMin={settings.dailyGoalMin}
-      focusTodayMinutes={focusCompare.todayMinutes}
-      focusDeltaPercent={focusCompare.deltaPercent}
-      focusTotalYearHours={focusCompare.totalYearHours}
-      focusTotalCount={focusStats.totalCount}
-      focusCompletionRate={focusStats.completionRate}
-      doneTodayCount={doneTodayCount}
-      todayTasksCount={todayTasks.length}
-      sessions={sessions}
-      checkins={checkins}
-      todosNode={todosNode}
-      notesNode={notesNode}
-      onQuickCheckin={() => void handleQuickCheckin()}
-      onOpenCheckinModule={() => setActiveModule('checkin')}
-      onOpenTodosModule={() => setActiveModule('todos')}
-      onOpenNotesModule={() => setActiveModule('notes')}
+    <EditableCardGrid
+      pageId="dashboard"
+      allowHide
+      items={items}
+      emptyState={
+        <div className="wb-card py-14 text-center text-sm text-txt-muted">
+          当前首页未显示卡片，点击右上角「自定义首页」或前往设置启用模块
+        </div>
+      }
     />
   );
 }

@@ -101,8 +101,8 @@ export function FocusTimerPanel({
   onSimulateWebLock,
 }: FocusTimerPanelProps) {
   return (
-    <section className={`${glassCardClass} space-y-5 p-5 md:p-6`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <section className={`${glassCardClass} flex h-full min-h-0 flex-col overflow-hidden p-4 md:p-5`}>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <div className="inline-flex flex-wrap gap-1 rounded-2xl bg-elevated p-1">
           {MODE_OPTIONS.map((opt) => (
             <button
@@ -149,7 +149,8 @@ export function FocusTimerPanel({
         </div>
       </div>
 
-      <div className="py-3 text-center">
+      <div className="wb-scroller min-h-0 flex-1 space-y-4 overflow-y-auto pt-3">
+      <div className="py-2 text-center">
         <div className="inline-flex items-center gap-2 rounded-full bg-elevated px-3 py-1 text-xs font-medium text-accent">
           <LiveNowClock />
           <span className="opacity-50">·</span>
@@ -331,6 +332,7 @@ export function FocusTimerPanel({
           )}
         </div>
       )}
+      </div>
     </section>
   );
 }

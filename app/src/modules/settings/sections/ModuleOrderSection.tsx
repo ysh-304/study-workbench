@@ -15,13 +15,13 @@ interface ModuleOrderSectionProps {
 /** 可插拔模块开关与排序区块 */
 export function ModuleOrderSection({ enabledModules, onChange }: ModuleOrderSectionProps) {
   return (
-    <section className="wb-card space-y-3 p-5">
-      <div className="flex items-center gap-2 text-sm font-bold text-txt">
+    <section className="wb-card flex h-full min-h-0 flex-col overflow-hidden p-4 md:p-5">
+      <div className="flex shrink-0 items-center gap-2 text-sm font-bold text-txt">
         <Puzzle className="h-4 w-4 text-accent" aria-hidden="true" />
         <span>模块开关与排序</span>
       </div>
 
-      <div className="space-y-2">
+      <div className="wb-scroller min-h-0 flex-1 space-y-2 overflow-y-auto pt-3">
         {enabledModules.map((id, idx) => {
           const meta = getModuleById(id);
           return (

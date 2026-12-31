@@ -143,12 +143,13 @@ export function ThemeWallpaperQuickSection({
   }, [folderWallpapers, mediaBlobs, mediaUrlMap, nativeWallpapers, wp.selectedId, wp.source]);
 
   return (
-    <section className="wb-card space-y-4 p-5">
-      <div className="flex items-center gap-2 text-sm font-bold text-txt">
+    <section className="wb-card flex h-full min-h-0 flex-col overflow-hidden p-4 md:p-5">
+      <div className="flex shrink-0 items-center gap-2 text-sm font-bold text-txt">
         <Palette className="h-4 w-4 text-accent" aria-hidden="true" />
         <span>主题与强调色</span>
       </div>
 
+      <div className="wb-scroller min-h-0 flex-1 space-y-4 overflow-y-auto pt-3">
       <div className="grid grid-cols-3 gap-2">
         {(
           [
@@ -250,6 +251,7 @@ export function ThemeWallpaperQuickSection({
             />
           ))}
         </div>
+      </div>
       </div>
     </section>
   );

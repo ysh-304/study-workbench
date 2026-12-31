@@ -9,10 +9,17 @@ import {
   type ReactNode,
 } from 'react';
 import { applyThemeToDom } from '../core/themes';
+import { getDefaultPageRects, normalizePageLayoutsMap } from '../core/pageLayouts';
 import { DEFAULT_WALLPAPER_SETTINGS, normalizeWallpaperSettings } from '../core/wallpapers';
 import { dbSaveSettings } from '../db/database';
 import { createDefaultSettings } from '../db/defaults';
-import type { AppSettings, GlobalWallpaperSettings } from '../types/models';
+import type {
+  AppSettings,
+  CardGridRect,
+  EditablePageId,
+  GlobalWallpaperSettings,
+  GridBreakpointKey,
+} from '../types/models';
 
 export interface ThemeSettingsContextValue {
   settings: AppSettings;
@@ -25,6 +32,12 @@ export interface ThemeSettingsContextValue {
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   updateFocusScreen: (patch: Partial<AppSettings['focusScreen']>) => Promise<void>;
   updateWallpaper: (patch: Partial<GlobalWallpaperSettings>) => Promise<void>;
+  updatePageLayout: (
+    pageId: EditablePageId,
+    breakpoint: GridBreakpointKey,
+    items: CardGridRect[],
+  ) => Promise<void>;
+  resetPageLayout: (pageId: EditablePageId, breakpoint: GridBreakpointKey) => Promise<void>;
   ensureFocusModuleEnabled: () => void;
 }
 
@@ -147,6 +160,50 @@ export function ThemeSettingsProvider({ children }: { children: ReactNode }) {
     [mutateSettings],
   );
 
+  const updatePageLayout = useCallback(
+    async (pageId: EditablePageId, breakpoint: GridBreakpointKey, items: CardGridRect[]) => {
+      mutateSettings((prev) => {
+        const currentAll = normalizePageLayoutsMap(prev.pageLayouts, prev.dashboard);
+        const nextAll = normalizePageLayoutsMap(
+          {
+            ...currentAll,
+            [pageId]: {
+              ...currentAll[pageId],
+              [breakpoint]: items,
+            },
+          },
+          prev.dashboard,
+        );
+        return {
+          ...prev,
+          pageLayouts: nextAll,
+          updatedAt: Date.now(),
+        };
+      });
+    },
+    [mutateSettings],
+  );
+
+  const resetPageLayout = useCallback(
+    async (pageId: EditablePageId, breakpoint: GridBreakpointKey) => {
+      mutateSettings((prev) => {
+        const currentAll = normalizePageLayoutsMap(prev.pageLayouts, prev.dashboard);
+        return {
+          ...prev,
+          pageLayouts: {
+            ...currentAll,
+            [pageId]: {
+              ...currentAll[pageId],
+              [breakpoint]: getDefaultPageRects(pageId, breakpoint),
+            },
+          },
+          updatedAt: Date.now(),
+        };
+      });
+    },
+    [mutateSettings],
+  );
+
   const value = useMemo<ThemeSettingsContextValue>(
     () => ({
       settings,
@@ -159,6 +216,8 @@ export function ThemeSettingsProvider({ children }: { children: ReactNode }) {
       updateSettings,
       updateFocusScreen,
       updateWallpaper,
+      updatePageLayout,
+      resetPageLayout,
       ensureFocusModuleEnabled,
     }),
     [
@@ -168,9 +227,11 @@ export function ThemeSettingsProvider({ children }: { children: ReactNode }) {
       getLatestSettings,
       hydrateSettings,
       mutateSettings,
+      resetPageLayout,
       setPassthroughActive,
       settings,
       updateFocusScreen,
+      updatePageLayout,
       updateSettings,
       updateWallpaper,
     ],
