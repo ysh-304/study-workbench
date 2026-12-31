@@ -1,12 +1,11 @@
 import { useEffect, useRef } from 'react';
-import { App } from '@capacitor/app';
-import { Capacitor } from '@capacitor/core';
-import type { ActiveFocusState } from '../types/models';
 import {
   consumeNativeGuardStats,
   getNativeGuardRemainingMs,
-  settleDistractionDuration,
-} from '../utils/focusGuard';
+} from '../native/focusGuardBridge';
+import { addAppActiveListener, isNativePlatform } from '../native/platform';
+import type { ActiveFocusState } from '../types/models';
+import { settleDistractionDuration } from '../utils/focusGuard';
 
 interface UseFocusGuardLifecycleParams {
   active: ActiveFocusState | null;
@@ -40,7 +39,7 @@ export function useFocusGuardLifecycle({
       if (!current || !current.isRunning) return;
       const now = Date.now();
       tickCount++;
-      if (Capacitor.isNativePlatform() && current.targetDurationSec > 0 && tickCount % 4 === 0) {
+      if (isNativePlatform() && current.targetDurationSec > 0 && tickCount % 4 === 0) {
         void getNativeGuardRemainingMs(current.sessionId).then((remain) => {
           nativeRemainRef.current = remain;
         });
@@ -69,7 +68,7 @@ export function useFocusGuardLifecycle({
       const cur = activeRef.current;
       if (!cur) return;
 
-      if (Capacitor.isNativePlatform()) {
+      if (isNativePlatform()) {
         const stats = await consumeNativeGuardStats();
         if (stats && stats.sessionId === cur.sessionId) {
           if (typeof stats.remainingMs === 'number') {
@@ -108,25 +107,13 @@ export function useFocusGuardLifecycle({
       }
     };
 
-    const onVisibility = () => {
-      if (document.hidden) handleLeave();
+    const removeListener = addAppActiveListener((isActive) => {
+      if (!isActive || (typeof document !== 'undefined' && document.hidden)) handleLeave();
       else void handleReturn();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-
-    let listenerHandle: { remove: () => Promise<void> } | null = null;
-    if (Capacitor.isNativePlatform()) {
-      void App.addListener('appStateChange', ({ isActive }) => {
-        if (!isActive) handleLeave();
-        else void handleReturn();
-      }).then((h) => {
-        listenerHandle = h;
-      });
-    }
+    });
 
     return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      if (listenerHandle) void listenerHandle.remove();
+      removeListener();
     };
   }, [active?.sessionId, onPatchActive, onShowDistractionNotice, onUnlockedEarlyByPin]);
 }

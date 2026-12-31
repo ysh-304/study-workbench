@@ -43,7 +43,7 @@ public final class MpkgContainerParser {
         }
     }
 
-    private static final class PkgEntry {
+    static final class PkgEntry {
         final String baseName;
         final String lowerName;
         final long absOffset;
@@ -70,7 +70,7 @@ public final class MpkgContainerParser {
         }
     }
 
-    private static final class EmbeddedHit {
+    static final class EmbeddedHit {
         final long offsetDelta;
         final long sliceLength;
         final String mediaKind; // "video" | "image"
@@ -111,7 +111,7 @@ public final class MpkgContainerParser {
                     return new ParsedMpkg(null, true);
                 }
 
-                String title = stripExtension(fileName);
+                String title = MediaIoUtils.stripExtension(fileName, "MPKG 壁纸");
                 String targetFile = "";
                 String previewFile = "";
                 PkgEntry projectEntry = findByExactName(outerEntries, "project.json");
@@ -140,7 +140,7 @@ public final class MpkgContainerParser {
                 }
 
                 PkgEntry previewEntry = findByName(outerEntries, previewFile);
-                if (previewEntry == null || !"image".equals(WallpaperFolderScanner.classifyMediaKind(previewEntry.baseName, ""))) {
+                if (previewEntry == null || !"image".equals(MediaIoUtils.classifyMediaKind(previewEntry.baseName, ""))) {
                     previewEntry = findDefaultPreview(outerEntries);
                 }
                 Uri thumbUri = previewEntry != null ? mpkgUri : null;
@@ -149,14 +149,14 @@ public final class MpkgContainerParser {
 
                 // P1: 直接视频条目
                 PkgEntry directVideo = findByName(allEntries, targetFile);
-                if (directVideo == null || !"video".equals(WallpaperFolderScanner.classifyMediaKind(directVideo.baseName, ""))) {
+                if (directVideo == null || !"video".equals(MediaIoUtils.classifyMediaKind(directVideo.baseName, ""))) {
                     directVideo = pickLargestByKind(allEntries, "video", false);
                 }
                 if (directVideo != null && directVideo.length >= 256) {
                     byte[] magicHead = readExactAt(ch, afdBase + directVideo.absOffset, 16);
                     if (hasValidVideoContainerMagic(magicHead, magicHead != null ? magicHead.length : 0)) {
-                        String id = WallpaperFolderScanner.stableHash(folderId + "|" + mpkgUri + "|" + directVideo.absOffset, 20);
-                        String mime = WallpaperFolderScanner.resolveMimeType(directVideo.baseName, "", "video");
+                        String id = MediaIoUtils.stableHash(folderId + "|" + mpkgUri + "|" + directVideo.absOffset, 20);
+                        String mime = MediaIoUtils.resolveMimeType(directVideo.baseName, "", "video");
                         return new ParsedMpkg(
                             new WallpaperFolderScanner.ScannedEntry(
                                 id, folderId, title, "video", "mpkg-video",
@@ -187,7 +187,7 @@ public final class MpkgContainerParser {
                     if (hit == null) continue;
                     if ("video".equals(hit.mediaKind)) {
                         long absOff = tex.absOffset + hit.offsetDelta;
-                        String id = WallpaperFolderScanner.stableHash(folderId + "|" + mpkgUri + "|" + absOff, 20);
+                        String id = MediaIoUtils.stableHash(folderId + "|" + mpkgUri + "|" + absOff, 20);
                         return new ParsedMpkg(
                             new WallpaperFolderScanner.ScannedEntry(
                                 id, folderId, title, "video", "mpkg-video",
@@ -208,11 +208,11 @@ public final class MpkgContainerParser {
                 if (directImg != null && directImg.length > 0) {
                     boolean isGif = directImg.lowerName.endsWith(".gif");
                     String origin = isGif ? "mpkg-gif" : "mpkg-image";
-                    String mime = WallpaperFolderScanner.resolveMimeType(directImg.baseName, "", "image");
+                    String mime = MediaIoUtils.resolveMimeType(directImg.baseName, "", "image");
                     Uri imgThumbUri = mpkgUri;
                     long imgThumbOff = previewEntry != null ? thumbOff : directImg.absOffset;
                     long imgThumbLen = previewEntry != null ? thumbLen : directImg.length;
-                    String id = WallpaperFolderScanner.stableHash(folderId + "|" + mpkgUri + "|" + directImg.absOffset, 20);
+                    String id = MediaIoUtils.stableHash(folderId + "|" + mpkgUri + "|" + directImg.absOffset, 20);
                     return new ParsedMpkg(
                         new WallpaperFolderScanner.ScannedEntry(
                             id, folderId, title, "image", origin,
@@ -228,7 +228,7 @@ public final class MpkgContainerParser {
                     long absOff = firstImgTex.absOffset + firstImgHit.offsetDelta;
                     long imgThumbOff = previewEntry != null ? thumbOff : absOff;
                     long imgThumbLen = previewEntry != null ? thumbLen : firstImgHit.sliceLength;
-                    String id = WallpaperFolderScanner.stableHash(folderId + "|" + mpkgUri + "|" + absOff, 20);
+                    String id = MediaIoUtils.stableHash(folderId + "|" + mpkgUri + "|" + absOff, 20);
                     return new ParsedMpkg(
                         new WallpaperFolderScanner.ScannedEntry(
                             id, folderId, title, "image", firstImgHit.originTag,
@@ -242,7 +242,7 @@ public final class MpkgContainerParser {
                 // P4: preview.gif 动态预览图兜底
                 PkgEntry previewGif = findByExactName(outerEntries, "preview.gif");
                 if (previewGif != null && previewGif.length > 0) {
-                    String id = WallpaperFolderScanner.stableHash(folderId + "|" + mpkgUri + "|" + previewGif.absOffset, 20);
+                    String id = MediaIoUtils.stableHash(folderId + "|" + mpkgUri + "|" + previewGif.absOffset, 20);
                     return new ParsedMpkg(
                         new WallpaperFolderScanner.ScannedEntry(
                             id, folderId, title, "image", "mpkg-gif",
@@ -289,7 +289,7 @@ public final class MpkgContainerParser {
         return false;
     }
 
-    private static List<PkgEntry> readDirectory(FileChannel ch, long afdBase, long baseOffset, long totalSize) {
+    static List<PkgEntry> readDirectory(FileChannel ch, long afdBase, long baseOffset, long totalSize) {
         if (totalSize < 16) return null;
         byte[] head = readExactAt(ch, afdBase + baseOffset, (int) Math.min(64L, totalSize));
         if (head == null || head.length < 16) return null;
@@ -385,7 +385,7 @@ public final class MpkgContainerParser {
         return readExactAt(ch, pos, (int) next);
     }
 
-    private static EmbeddedHit sniffTexEmbeddedMedia(byte[] probe, long entryLen) {
+    static EmbeddedHit sniffTexEmbeddedMedia(byte[] probe, long entryLen) {
         if (probe.length < 16) return null;
         String magic = new String(probe, 0, 4, StandardCharsets.US_ASCII);
         if (!"TEXV".equals(magic)) return null;
@@ -510,7 +510,7 @@ public final class MpkgContainerParser {
         PkgEntry best = null;
         for (PkgEntry e : entries) {
             if (excludePreview && e.lowerName.startsWith("preview.")) continue;
-            if (kind.equals(WallpaperFolderScanner.classifyMediaKind(e.baseName, ""))) {
+            if (kind.equals(MediaIoUtils.classifyMediaKind(e.baseName, ""))) {
                 if (best == null || e.length > best.length) best = e;
             }
         }
@@ -522,7 +522,7 @@ public final class MpkgContainerParser {
         PkgEntry bestImg = null;
         for (PkgEntry e : entries) {
             if (e.lowerName.startsWith("preview.")) continue;
-            if (!"image".equals(WallpaperFolderScanner.classifyMediaKind(e.baseName, ""))) continue;
+            if (!"image".equals(MediaIoUtils.classifyMediaKind(e.baseName, ""))) continue;
             if (e.lowerName.endsWith(".gif")) {
                 if (bestGif == null || e.length > bestGif.length) bestGif = e;
             } else {
@@ -530,35 +530,5 @@ public final class MpkgContainerParser {
             }
         }
         return bestGif != null ? bestGif : bestImg;
-    }
-
-    private static String stripExtension(String name) {
-        if (name == null || name.isEmpty()) return "MPKG 壁纸";
-        int dot = name.lastIndexOf('.');
-        String base = dot > 0 ? name.substring(0, dot) : name;
-        return base.trim().isEmpty() ? "MPKG 壁纸" : base.trim();
-    }
-
-    static InputStream openBoundedStream(FileInputStream fis, long maxBytes) {
-        return new InputStream() {
-            private long remaining = maxBytes;
-
-            @Override
-            public int read() throws IOException {
-                if (remaining <= 0) return -1;
-                int b = fis.read();
-                if (b >= 0) remaining--;
-                return b;
-            }
-
-            @Override
-            public int read(byte[] b, int off, int len) throws IOException {
-                if (remaining <= 0) return -1;
-                int toRead = (int) Math.min(len, remaining);
-                int n = fis.read(b, off, toRead);
-                if (n > 0) remaining -= n;
-                return n;
-            }
-        };
     }
 }

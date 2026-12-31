@@ -32,8 +32,9 @@ import type {
   StudyTask,
   Subject,
 } from '../types/models';
-import { useThemeWallpaper } from './ThemeWallpaperContext';
+import { useThemeSettings } from './ThemeSettingsContext';
 import { useToastActions, useUiNav } from './UiNavContext';
+import { useWallpaperLibrary } from './WallpaperLibraryContext';
 
 interface StudyDataContextValue {
   ready: boolean;
@@ -76,14 +77,13 @@ export function StudyDataProvider({
 }) {
   const { pushToast } = useToastActions();
   const { setActiveModule, setIsImmersive, setSelectedNoteId, setPendingFocusTaskId } = useUiNav();
+  const { settings, hydrateSettings, ensureFocusModuleEnabled } = useThemeSettings();
   const {
-    settings,
     mediaBlobs,
-    hydrateThemeState,
+    hydrateWebMediaBlobs,
     syncPassthroughAfterRestore,
-    ensureFocusModuleEnabled,
     refreshNativeStorageStats,
-  } = useThemeWallpaper();
+  } = useWallpaperLibrary();
 
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [tasks, setTasks] = useState<StudyTask[]>([]);
@@ -243,21 +243,23 @@ export function StudyDataProvider({
     async (payload: BackupPayload) => {
       await dbReplaceFromBackup(payload);
       const loaded = await loadWorkbenchData();
-      hydrateThemeState(loaded.settings, loaded.mediaBlobs);
+      hydrateSettings(loaded.settings);
+      hydrateWebMediaBlobs(loaded.mediaBlobs);
       hydrateStudyData(loaded);
       syncPassthroughAfterRestore(loaded.settings);
       pushToast('备份已校验并恢复完成', 'success');
     },
-    [hydrateStudyData, hydrateThemeState, pushToast, syncPassthroughAfterRestore],
+    [hydrateSettings, hydrateStudyData, hydrateWebMediaBlobs, pushToast, syncPassthroughAfterRestore],
   );
 
   const clearAllData = useCallback(async () => {
     const loaded = await dbClearWorkbenchData();
-    hydrateThemeState(loaded.settings, loaded.mediaBlobs);
+    hydrateSettings(loaded.settings);
+    hydrateWebMediaBlobs(loaded.mediaBlobs);
     hydrateStudyData(loaded);
     syncPassthroughAfterRestore(loaded.settings);
     pushToast('已清空全部学习数据并恢复默认设置', 'success');
-  }, [hydrateStudyData, hydrateThemeState, pushToast, syncPassthroughAfterRestore]);
+  }, [hydrateSettings, hydrateStudyData, hydrateWebMediaBlobs, pushToast, syncPassthroughAfterRestore]);
 
   const computeStorageStatsAsync = useCallback(async (): Promise<StorageStats> => {
     const nativeStats = await refreshNativeStorageStats();

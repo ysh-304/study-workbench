@@ -1,19 +1,12 @@
 package com.studyworkbench.app.wallpaper;
 
 import android.content.Context;
-import android.content.res.AssetFileDescriptor;
-import android.net.Uri;
 
 import com.arthenica.ffmpegkit.FFmpegKit;
 import com.arthenica.ffmpegkit.FFmpegSession;
 import com.arthenica.ffmpegkit.ReturnCode;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.channels.FileChannel;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -26,7 +19,6 @@ import java.util.concurrent.atomic.AtomicReference;
  * - 全链路捕获 Throwable（含 NativeLoader.loadLibrary 可能抛出的 UnsatisfiedLinkError / ExceptionInInitializerError）。
  */
 public final class VideoTranscoder {
-    private static final int COPY_BUF_SIZE = 64 * 1024;
     private static final long PROGRESS_THROTTLE_MS = 240L;
 
     public interface ProgressListener {
@@ -63,14 +55,15 @@ public final class VideoTranscoder {
         }
     }
 
-    private final Context appContext;
     private final AtomicReference<Long> activeSessionId = new AtomicReference<>(null);
     private final AtomicBoolean cancelFlag = new AtomicBoolean(false);
-    private final AtomicReference<File> activeTmpIn = new AtomicReference<>(null);
     private final AtomicReference<File> activeTmpOut = new AtomicReference<>(null);
 
     public VideoTranscoder(Context context) {
-        this.appContext = context.getApplicationContext();
+        // 保留 Context 构造签名以兼容独立转码服务调用
+        if (context != null) {
+            context.getApplicationContext();
+        }
     }
 
     public void cancelActive() {
@@ -84,43 +77,6 @@ public final class VideoTranscoder {
             }
         }
         NativeWallpaperRepository.deleteQuietly(activeTmpOut.getAndSet(null));
-        NativeWallpaperRepository.deleteQuietly(activeTmpIn.getAndSet(null));
-    }
-
-    /** 将 Uri（可为 .mpkg 内部切片）先流式落地为临时文件，再执行 FFmpeg 转码输出至 tmpOutFile */
-    public TranscodeResult transcodeUriToFile(
-        Uri sourceUri,
-        long sliceOffset,
-        long sliceLength,
-        long durationMs,
-        File tmpOutFile,
-        ProgressListener listener
-    ) {
-        cancelActive();
-        cancelFlag.set(false);
-        activeTmpOut.set(tmpOutFile);
-
-        File inDir = new File(appContext.getCacheDir(), "wp_transcode_in");
-        if (!inDir.exists() && !inDir.mkdirs()) {
-            return TranscodeResult.fail("无法创建临时解码缓存目录");
-        }
-        File tmpIn = new File(inDir, "src_" + System.nanoTime() + ".bin");
-        activeTmpIn.set(tmpIn);
-
-        try {
-            if (listener != null) listener.onProgress("extracting", 6, "正在读取源视频…");
-            copyUriSliceToFile(sourceUri, sliceOffset, sliceLength, tmpIn, listener);
-            if (cancelFlag.get()) {
-                return TranscodeResult.cancelled();
-            }
-            return runFfmpeg(tmpIn, durationMs, tmpOutFile, listener);
-        } catch (IOException e) {
-            return TranscodeResult.fail("读取源视频失败：" + e.getMessage());
-        } finally {
-            activeTmpIn.set(null);
-            NativeWallpaperRepository.deleteQuietly(tmpIn);
-            activeTmpOut.set(null);
-        }
     }
 
     /** 对已有本地文件执行 FFmpeg 软解兜底转码输出至 tmpOutFile（默认 mp4 Main@4.0；可选 webm VP8） */
@@ -296,77 +252,6 @@ public final class VideoTranscoder {
         String tail = extractLogTail(finished.getOutput());
         NativeWallpaperRepository.deleteQuietly(tmpOutFile);
         return TranscodeResult.fail("FFmpeg 转码失败：" + tail);
-    }
-
-    private void copyUriSliceToFile(
-        Uri sourceUri,
-        long sliceOffset,
-        long sliceLength,
-        File target,
-        ProgressListener listener
-    ) throws IOException {
-        try (AssetFileDescriptor afd = appContext.getContentResolver().openAssetFileDescriptor(sourceUri, "r")) {
-            if (afd == null) throw new IOException("无法打开源文件");
-            long base = Math.max(0L, afd.getStartOffset());
-            long relOff = Math.max(0L, sliceOffset);
-            long totalExpected = sliceLength > 0 ? sliceLength : afd.getLength();
-
-            try (FileInputStream fis = afd.createInputStream();
-                 FileOutputStream fos = new FileOutputStream(target)) {
-                if (relOff > 0) {
-                    boolean seeked = false;
-                    try {
-                        FileChannel ch = fis.getChannel();
-                        ch.position(base + relOff);
-                        seeked = true;
-                    } catch (IOException ignored) {
-                        seeked = false;
-                    }
-                    // afd.createInputStream() 初始位置已在 base，不可寻址时仅跳过相对偏移 relOff
-                    if (!seeked) skipFully(fis, relOff);
-                }
-
-                byte[] buf = new byte[COPY_BUF_SIZE];
-                long copied = 0L;
-                long lastPct = -1L;
-                while (!cancelFlag.get()) {
-                    int maxRead = buf.length;
-                    if (sliceLength > 0) {
-                        long rem = sliceLength - copied;
-                        if (rem <= 0) break;
-                        maxRead = (int) Math.min(buf.length, rem);
-                    }
-                    int n = fis.read(buf, 0, maxRead);
-                    if (n < 0) break;
-                    fos.write(buf, 0, n);
-                    copied += n;
-
-                    if (listener != null && totalExpected > 0) {
-                        int pct = 6 + (int) Math.round(Math.min(1.0, (double) copied / totalExpected) * 14.0);
-                        if (pct != lastPct) {
-                            lastPct = pct;
-                            listener.onProgress("extracting", pct, "正在提取源视频（" + pct + "%）…");
-                        }
-                    }
-                }
-                fos.flush();
-            }
-        }
-    }
-
-    private static void skipFully(InputStream in, long bytes) throws IOException {
-        long remaining = bytes;
-        byte[] discard = new byte[16384];
-        while (remaining > 0) {
-            long skipped = in.skip(remaining);
-            if (skipped > 0) {
-                remaining -= skipped;
-            } else {
-                int r = in.read(discard, 0, (int) Math.min(discard.length, remaining));
-                if (r < 0) break;
-                remaining -= r;
-            }
-        }
     }
 
     private static String extractLogTail(String output) {

@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { loadWorkbenchData } from '../db/database';
 import { StudyDataProvider, useStudyData } from './StudyDataContext';
-import {
-  ThemeWallpaperProvider,
-  useThemeWallpaper,
-  useTranscodeProgress,
-} from './ThemeWallpaperContext';
+import { ThemeSettingsProvider, useThemeSettings } from './ThemeSettingsContext';
 import {
   UiNavProvider,
   useStudySurface,
@@ -14,16 +10,22 @@ import {
   useUiNav,
   type ToastMessage,
 } from './UiNavContext';
+import {
+  WallpaperLibraryProvider,
+  useTranscodeProgress,
+  useWallpaperLibrary,
+} from './WallpaperLibraryContext';
 
 export type { ToastMessage };
 export {
   useStudyData,
   useStudySurface,
-  useThemeWallpaper,
+  useThemeSettings,
   useToast,
   useToastActions,
   useTranscodeProgress,
   useUiNav,
+  useWallpaperLibrary,
 };
 
 function WorkbenchHydrator({
@@ -34,7 +36,8 @@ function WorkbenchHydrator({
   children: ReactNode;
 }) {
   const { pushToast } = useToastActions();
-  const { hydrateThemeState } = useThemeWallpaper();
+  const { hydrateSettings } = useThemeSettings();
+  const { hydrateWebMediaBlobs } = useWallpaperLibrary();
   const { hydrateStudyData } = useStudyData();
 
   useEffect(() => {
@@ -42,7 +45,8 @@ function WorkbenchHydrator({
     loadWorkbenchData()
       .then((loaded) => {
         if (!alive) return;
-        hydrateThemeState(loaded.settings, loaded.mediaBlobs);
+        hydrateSettings(loaded.settings);
+        hydrateWebMediaBlobs(loaded.mediaBlobs);
         hydrateStudyData(loaded);
         onReady();
       })
@@ -54,16 +58,17 @@ function WorkbenchHydrator({
     return () => {
       alive = false;
     };
-  }, [hydrateStudyData, hydrateThemeState, onReady, pushToast]);
+  }, [hydrateSettings, hydrateStudyData, hydrateWebMediaBlobs, onReady, pushToast]);
 
   return <>{children}</>;
 }
 
 /**
- * 轻量组合 Provider：
+ * 分层组合 Provider：
  * - UiNavProvider（Toast / 导航 / StudySurface boolean 切片）
- * - ThemeWallpaperProvider（主题 / 壁纸 / 原生资产 / 独立 TranscodeProgressContext）
- * - StudyDataProvider（科目 / 待办 / 专注记录 / 打卡 / 笔记，无常驻全库序列化）
+ * - ThemeSettingsProvider（主题 / 配置 / 液态玻璃 DOM 同步）
+ * - WallpaperLibraryProvider（原生资产 / SAF 目录 / 系统透传 / 独立 TranscodeProgressContext）
+ * - StudyDataProvider（科目 / 待办 / 专注记录 / 打卡 / 笔记）
  */
 export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
@@ -71,29 +76,13 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   return (
     <UiNavProvider>
-      <ThemeWallpaperProvider ready={ready}>
-        <StudyDataProvider ready={ready}>
-          <WorkbenchHydrator onReady={handleReady}>{children}</WorkbenchHydrator>
-        </StudyDataProvider>
-      </ThemeWallpaperProvider>
+      <ThemeSettingsProvider>
+        <WallpaperLibraryProvider ready={ready}>
+          <StudyDataProvider ready={ready}>
+            <WorkbenchHydrator onReady={handleReady}>{children}</WorkbenchHydrator>
+          </StudyDataProvider>
+        </WallpaperLibraryProvider>
+      </ThemeSettingsProvider>
     </UiNavProvider>
   );
-}
-
-/** 轻量聚合兼容 Hook；高频更新组件应优先使用 useToast / useStudySurface / useThemeWallpaper / useStudyData */
-export function useWorkbench() {
-  const ui = useUiNav();
-  const toast = useToast();
-  const toastActions = useToastActions();
-  const theme = useThemeWallpaper();
-  const data = useStudyData();
-  const transcodeProgress = useTranscodeProgress();
-  return {
-    ...ui,
-    ...toast,
-    ...toastActions,
-    ...theme,
-    ...data,
-    transcodeProgress,
-  };
 }

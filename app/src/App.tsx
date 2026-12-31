@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { ToastOverlay } from './components/common/ToastOverlay';
 import { UpdateModal } from './components/common/UpdateModal';
 import { AppShell } from './components/layout/AppShell';
@@ -6,6 +7,16 @@ import { FocusProvider } from './context/FocusContext';
 import { WorkbenchProvider, useStudyData, useToastActions, useUiNav } from './context/WorkbenchContext';
 import { useAppUpdater } from './hooks/useAppUpdater';
 import { DashboardView } from './modules/dashboard/DashboardView';
+import type { ModuleId } from './types/models';
+
+const MODULE_LABELS: Record<ModuleId, string> = {
+  dashboard: '工作台首页',
+  focus: '沉浸自习室',
+  todos: '待办与科目',
+  notes: '知识笔记',
+  checkin: '打卡与热力图',
+  settings: '系统设置',
+};
 
 // 非首屏重型视图按需懒加载，缩短 Android 冷启动主包解析耗时
 const FocusStudioView = lazy(() =>
@@ -34,7 +45,7 @@ function RouteLoadingFallback() {
 
 function WorkbenchRouter() {
   const { ready } = useStudyData();
-  const { activeModule } = useUiNav();
+  const { activeModule, setActiveModule } = useUiNav();
   const { pushToast } = useToastActions();
   const updater = useAppUpdater(pushToast);
 
@@ -49,16 +60,22 @@ function WorkbenchRouter() {
   return (
     <>
       <AppShell hasUpdateBadge={updater.hasUpdateBadge}>
-        {activeModule === 'dashboard' && <DashboardView />}
-        {activeModule !== 'dashboard' && (
-          <Suspense fallback={<RouteLoadingFallback />}>
-            {activeModule === 'focus' && <FocusStudioView />}
-            {activeModule === 'todos' && <TodosView />}
-            {activeModule === 'notes' && <NotesView />}
-            {activeModule === 'checkin' && <CheckinView />}
-            {activeModule === 'settings' && <SettingsView updater={updater} />}
-          </Suspense>
-        )}
+        <ErrorBoundary
+          scopeLabel={MODULE_LABELS[activeModule]}
+          resetKey={activeModule}
+          onReturnHome={activeModule === 'dashboard' ? undefined : () => setActiveModule('dashboard')}
+        >
+          {activeModule === 'dashboard' && <DashboardView />}
+          {activeModule !== 'dashboard' && (
+            <Suspense fallback={<RouteLoadingFallback />}>
+              {activeModule === 'focus' && <FocusStudioView />}
+              {activeModule === 'todos' && <TodosView />}
+              {activeModule === 'notes' && <NotesView />}
+              {activeModule === 'checkin' && <CheckinView />}
+              {activeModule === 'settings' && <SettingsView updater={updater} />}
+            </Suspense>
+          )}
+        </ErrorBoundary>
       </AppShell>
       <UpdateModal
         open={updater.updateModalOpen}
@@ -73,12 +90,14 @@ function WorkbenchRouter() {
 
 export function App() {
   return (
-    <WorkbenchProvider>
-      <FocusProvider>
-        <WorkbenchRouter />
-        <ToastOverlay />
-      </FocusProvider>
-    </WorkbenchProvider>
+    <ErrorBoundary scopeLabel="应用根视图" reloadOnRetry>
+      <WorkbenchProvider>
+        <FocusProvider>
+          <WorkbenchRouter />
+          <ToastOverlay />
+        </FocusProvider>
+      </WorkbenchProvider>
+    </ErrorBoundary>
   );
 }
 

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ExternalLink, Minimize2, Pause, Play, Quote } from 'lucide-react';
+import { setNativeKeepScreenOn } from '../../native/focusGuardBridge';
 import type { ActiveFocusState } from '../../types/models';
 import { formatTimerSeconds } from '../../utils/dateStats';
-import { setNativeKeepScreenOn } from '../../utils/focusGuard';
 
 interface ImmersiveDeskClockProps {
   open: boolean;

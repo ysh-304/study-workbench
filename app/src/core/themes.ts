@@ -1,5 +1,4 @@
-import { Capacitor } from '@capacitor/core';
-import { StatusBar, Style } from '@capacitor/status-bar';
+import { syncNativeStatusBar } from '../native/platform';
 import type { AccentPreset, GlobalWallpaperSettings, ThemeMode } from '../types/models';
 
 export interface AccentPalette {
@@ -176,16 +175,13 @@ export function applyThemeToDom(
   root.style.setProperty('--heatmap-3', tokens.heatmap[2]);
   root.style.setProperty('--heatmap-4', tokens.heatmap[3]);
 
-  if (Capacitor.isNativePlatform()) {
-    if (glassActive) {
-      const style = effective === 'dark' ? Style.Dark : Style.Light;
-      const bg = effective === 'dark' ? '#0b1120' : '#eef2f7';
-      void StatusBar.setStyle({ style }).catch(() => {});
-      void StatusBar.setBackgroundColor({ color: bg }).catch(() => {});
-    } else {
-      void StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-      void StatusBar.setBackgroundColor({ color: tokens.statusBar }).catch(() => {});
-    }
+  if (glassActive) {
+    syncNativeStatusBar({
+      style: effective === 'dark' ? 'dark' : 'light',
+      backgroundColor: effective === 'dark' ? '#0b1120' : '#eef2f7',
+    });
+  } else {
+    syncNativeStatusBar({ style: 'dark', backgroundColor: tokens.statusBar });
   }
   return effective;
 }

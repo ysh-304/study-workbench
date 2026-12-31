@@ -10,7 +10,11 @@ import {
   describeGlobalWallpaper,
   inferWallpaperMediaKind,
 } from '../../core/wallpapers';
-import { useThemeWallpaper, useTranscodeProgress } from '../../context/WorkbenchContext';
+import {
+  useThemeSettings,
+  useTranscodeProgress,
+  useWallpaperLibrary,
+} from '../../context/WorkbenchContext';
 import { isNativeWallpaperSupported } from '../../native/wallpaperBridge';
 import type { AmbientParticlePreset, FocusHudPosition } from '../../types/models';
 import { formatBytes } from '../../utils/dateStats';
@@ -38,19 +42,18 @@ const HUD_POS_OPTIONS: Array<{ id: FocusHudPosition; label: string }> = [
 ];
 
 export function SceneAudioDrawer({ open, onClose }: SceneAudioDrawerProps) {
+  const { settings, updateFocusScreen } = useThemeSettings();
   const {
-    settings,
     nativeWallpapers,
     mediaBlobs,
     folderWallpapers,
     ensureAllWebMediaLoaded,
-    updateFocusScreen,
     importNativeWallpaper,
     deleteNativeWallpaper,
     cancelTranscode,
     importMediaFile,
     deleteMediaBlob,
-  } = useThemeWallpaper();
+  } = useWallpaperLibrary();
   const transcodeProgress = useTranscodeProgress();
   const nativeSupported = isNativeWallpaperSupported();
   const fs = settings.focusScreen;

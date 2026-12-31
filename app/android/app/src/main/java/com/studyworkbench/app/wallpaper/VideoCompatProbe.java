@@ -13,7 +13,6 @@ import android.os.Build;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
@@ -109,7 +108,7 @@ public final class VideoCompatProbe {
             return new ProbeResult(false, "视频文件为空或损坏", 0, 0, 0L, "");
         }
         byte[] head = readFileHeader(file, 32);
-        String ext = extensionOf(originalFileName);
+        String ext = MediaIoUtils.extensionOf(originalFileName);
         boolean mp4Container = (ext.isEmpty() || ".mp4".equals(ext) || ".m4v".equals(ext)) && hasMp4Ftyp(head, head.length);
         boolean webmContainer = ".webm".equals(ext) && hasWebmEbml(head, head.length);
         MediaExtractor extractor = new MediaExtractor();
@@ -167,7 +166,7 @@ public final class VideoCompatProbe {
     ) {
         // 先独立打开/关闭一次描述符检测容器魔数，避免关闭后续 MediaExtractor 正在使用的共享 FD
         byte[] head = readUriHeader(ctx, uri, sliceOffset, sliceLength, 32);
-        String ext = extensionOf(originalFileName);
+        String ext = MediaIoUtils.extensionOf(originalFileName);
         boolean mp4Container = (ext.isEmpty() || ".mp4".equals(ext) || ".m4v".equals(ext)) && hasMp4Ftyp(head, head.length);
         boolean webmContainer = ".webm".equals(ext) && hasWebmEbml(head, head.length);
         try (AssetFileDescriptor afd = ctx.getContentResolver().openAssetFileDescriptor(uri, "r")) {
@@ -300,7 +299,7 @@ public final class VideoCompatProbe {
         }
 
         if (!isMp4Container) {
-            String ext = extensionOf(originalFileName);
+            String ext = MediaIoUtils.extensionOf(originalFileName);
             return new ProbeResult(false, "非标准 MP4 容器（" + (ext.isEmpty() ? "未知封装" : ext) + "），需转码优化", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
@@ -415,7 +414,7 @@ public final class VideoCompatProbe {
                     } catch (IOException ignored) {
                         seeked = false;
                     }
-                    if (!seeked) skipFully(fis, relOff);
+                    if (!seeked) MediaIoUtils.skipFully(fis, relOff);
                 }
                 byte[] head = new byte[toRead];
                 int total = 0;
@@ -437,21 +436,6 @@ public final class VideoCompatProbe {
             && (head[1] & 0xFF) == 0x45
             && (head[2] & 0xFF) == 0xDF
             && (head[3] & 0xFF) == 0xA3;
-    }
-
-    private static void skipFully(InputStream in, long bytes) throws IOException {
-        long remaining = bytes;
-        byte[] discard = new byte[4096];
-        while (remaining > 0) {
-            long skipped = in.skip(remaining);
-            if (skipped > 0) {
-                remaining -= skipped;
-            } else {
-                int r = in.read(discard, 0, (int) Math.min(discard.length, remaining));
-                if (r < 0) break;
-                remaining -= r;
-            }
-        }
     }
 
     private static boolean hasMp4Ftyp(byte[] head, int count) {
@@ -496,11 +480,5 @@ public final class VideoCompatProbe {
             }
         }
         return 0L;
-    }
-
-    private static String extensionOf(String name) {
-        if (name == null) return "";
-        int dot = name.lastIndexOf('.');
-        return dot >= 0 ? name.substring(dot).toLowerCase(Locale.US) : "";
     }
 }

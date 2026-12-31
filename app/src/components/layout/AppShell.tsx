@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { getModuleById, getOrderedEnabledModules } from '../../core/moduleRegistry';
 import { useFocusClock, useFocusState } from '../../context/FocusContext';
-import { useThemeWallpaper, useUiNav } from '../../context/WorkbenchContext';
+import { useThemeSettings, useUiNav } from '../../context/WorkbenchContext';
 import { formatTimerSeconds, getLocalDateKey } from '../../utils/dateStats';
 import { CommandPalette } from './CommandPalette';
 import { StudyBackdrop } from './StudyBackdrop';
@@ -52,7 +52,7 @@ export function AppShell({
   children: ReactNode;
   hasUpdateBadge?: boolean;
 }) {
-  const { settings, effectiveTheme, updateSettings } = useThemeWallpaper();
+  const { settings, effectiveTheme, updateSettings } = useThemeSettings();
   const {
     activeModule,
     setActiveModule,

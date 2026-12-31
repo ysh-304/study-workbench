@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { App as CapApp } from '@capacitor/app';
-import { Capacitor } from '@capacitor/core';
 import { APP_VERSION } from '../constants/version';
+import { addAppActiveListener } from '../native/platform';
 import {
   IGNORED_UPDATE_VERSION_KEY,
   checkForAppUpdate,
@@ -72,22 +71,9 @@ export function useAppUpdater(
 
   useEffect(() => {
     if (!autoUpdateEnabled) return;
-    if (Capacitor.isNativePlatform()) {
-      const listenerPromise = CapApp.addListener('appStateChange', ({ isActive }) => {
-        if (isActive) void runSilentAutoCheck(false);
-      });
-      return () => {
-        listenerPromise.then((handle) => handle.remove()).catch(() => {});
-      };
-    }
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void runSilentAutoCheck(false);
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
+    return addAppActiveListener((isActive) => {
+      if (isActive) void runSilentAutoCheck(false);
+    });
   }, [autoUpdateEnabled, runSilentAutoCheck]);
 
   const toggleAutoUpdate = useCallback(

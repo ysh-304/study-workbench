@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Capacitor } from '@capacitor/core';
 import {
   Check,
   Loader2,
@@ -11,12 +10,13 @@ import {
   X,
 } from 'lucide-react';
 import { WEB_PRESET_ALLOWED_APPS } from '../../db/defaults';
-import type { AllowedAppItem } from '../../types/models';
 import {
-  filterInstalledApps,
   listInstalledAndroidApps,
   type InstalledAppInfo,
-} from '../../utils/focusGuard';
+} from '../../native/focusGuardBridge';
+import { isNativePlatform } from '../../native/platform';
+import type { AllowedAppItem } from '../../types/models';
+import { filterInstalledApps } from '../../utils/focusGuard';
 import { ModalDialog } from '../../components/common/ModalDialog';
 
 interface AllowedAppsModalProps {
@@ -53,7 +53,7 @@ export function AllowedAppsModal({
   onClose,
   onSave,
 }: AllowedAppsModalProps) {
-  const isNative = Capacitor.isNativePlatform();
+  const isNative = isNativePlatform();
   const [draft, setDraft] = useState<AllowedAppItem[]>(selected);
   const [installedApps, setInstalledApps] = useState<InstalledAppInfo[]>([]);
   const [loading, setLoading] = useState(false);

@@ -1,80 +1,36 @@
-import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { runWebViewRangeSelfTest, type RangeSelfTestResult } from '../core/mediaProbe';
 import type {
   CrashDiagnosticsReport,
-  FolderWallpaperItem,
-  NativeWallpaperItem,
   SystemWallpaperStatus,
   TranscodeProgressEvent,
   TranscodeRecoveryState,
   TranscodeTargetFormat,
-  WallpaperFolderBinding,
 } from '../types/models';
+import { isNativeAndroid } from './platform';
+import {
+  DEFAULT_SYSTEM_WALLPAPER_STATUS,
+  type FolderScanResponse,
+  type MediaStreamConfigResponse,
+  type NativeImportResponse,
+  type NativeListResponse,
+  type RetranscodeNativeResponse,
+  type TranscodeFolderResponse,
+  type WallpaperCompatProbeResult,
+  type WallpaperStorageStatsResponse,
+} from './wallpaperBridgeTypes';
 
-export interface FolderScanResponse {
-  cancelled?: boolean;
-  addedFolderId?: string;
-  bindings: WallpaperFolderBinding[];
-  items: FolderWallpaperItem[];
-}
-
-export interface NativeListResponse {
-  items: NativeWallpaperItem[];
-  storageBytes: number;
-}
-
-export interface NativeImportResponse {
-  cancelled?: boolean;
-  item?: NativeWallpaperItem;
-  items?: NativeWallpaperItem[];
-  storageBytes?: number;
-}
-
-export interface TranscodeFolderResponse {
-  id: string;
-  mediaUrl: string;
-  thumbUrl?: string;
-  optimized: boolean;
-  cached: boolean;
-  engine?: string;
-  format?: TranscodeTargetFormat;
-  storageBytes: number;
-}
-
-export interface RetranscodeNativeResponse {
-  item: NativeWallpaperItem;
-  items: NativeWallpaperItem[];
-  storageBytes: number;
-  engine?: string;
-  format?: TranscodeTargetFormat;
-}
-
-export interface WallpaperStorageStatsResponse {
-  bytes: number;
-  nativeCount: number;
-  cacheCount: number;
-}
-
-export interface MediaStreamConfigResponse {
-  selftestUrl: string;
-  rangePreSeekMode: boolean;
-  selftestCompleted: boolean;
-  selftestSummary: string;
-}
-
-export interface WallpaperCompatProbeResult {
-  id: string;
-  found: boolean;
-  optimized: boolean;
-  compatible: boolean;
-  reason: string;
-  width: number;
-  height: number;
-  frameRate: number;
-  durationMs: number;
-  videoMime: string;
-  elapsedMs: number;
-}
+export {
+  DEFAULT_SYSTEM_WALLPAPER_STATUS,
+  type FolderScanResponse,
+  type MediaStreamConfigResponse,
+  type NativeImportResponse,
+  type NativeListResponse,
+  type RetranscodeNativeResponse,
+  type TranscodeFolderResponse,
+  type WallpaperCompatProbeResult,
+  type WallpaperStorageStatsResponse,
+};
 
 interface WallpaperBridgeNative {
   getSystemWallpaperStatus(): Promise<SystemWallpaperStatus>;
@@ -123,17 +79,7 @@ interface WallpaperBridgeNative {
 
 const nativePlugin = registerPlugin<WallpaperBridgeNative>('WallpaperBridge');
 
-export const DEFAULT_SYSTEM_WALLPAPER_STATUS: SystemWallpaperStatus = {
-  supported: false,
-  passthroughActive: false,
-  weInstalled: false,
-  isLiveWallpaper: false,
-  activePackage: null,
-  activeLabel: null,
-};
-
-export const isNativeWallpaperSupported = (): boolean =>
-  Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+export const isNativeWallpaperSupported = (): boolean => isNativeAndroid();
 
 const probeCache = new Map<string, WallpaperCompatProbeResult>();
 const probeInFlight = new Map<string, Promise<WallpaperCompatProbeResult>>();
@@ -184,23 +130,17 @@ export const wallpaperBridge = {
     enabled: boolean,
     isDark: boolean,
   ): Promise<{ changed: boolean; applied: boolean }> {
-    if (!isNativeWallpaperSupported()) {
-      return { changed: false, applied: false };
-    }
+    if (!isNativeWallpaperSupported()) return { changed: false, applied: false };
     return nativePlugin.setSystemWallpaperPassthrough({ enabled, isDark });
   },
 
   async openWallpaperEngine(): Promise<{ opened: string }> {
-    if (!isNativeWallpaperSupported()) {
-      throw new Error('仅 Android 设备支持拉起 Wallpaper Engine');
-    }
+    if (!isNativeWallpaperSupported()) throw new Error('仅 Android 设备支持拉起 Wallpaper Engine');
     return nativePlugin.openWallpaperEngine();
   },
 
   async openLiveWallpaperChooser(): Promise<{ opened: string }> {
-    if (!isNativeWallpaperSupported()) {
-      throw new Error('仅 Android 设备支持打开系统动态壁纸选择器');
-    }
+    if (!isNativeWallpaperSupported()) throw new Error('仅 Android 设备支持打开系统动态壁纸选择器');
     return nativePlugin.openLiveWallpaperChooser();
   },
 
@@ -212,9 +152,7 @@ export const wallpaperBridge = {
   },
 
   async listFolderWallpapers(): Promise<FolderScanResponse> {
-    if (!isNativeWallpaperSupported()) {
-      return { bindings: [], items: [] };
-    }
+    if (!isNativeWallpaperSupported()) return { bindings: [], items: [] };
     try {
       return await nativePlugin.listFolderWallpapers();
     } catch {
@@ -223,23 +161,17 @@ export const wallpaperBridge = {
   },
 
   async refreshWallpaperFolders(): Promise<FolderScanResponse> {
-    if (!isNativeWallpaperSupported()) {
-      return { bindings: [], items: [] };
-    }
+    if (!isNativeWallpaperSupported()) return { bindings: [], items: [] };
     return nativePlugin.refreshWallpaperFolders();
   },
 
   async removeWallpaperFolder(folderId: string): Promise<FolderScanResponse> {
-    if (!isNativeWallpaperSupported()) {
-      return { bindings: [], items: [] };
-    }
+    if (!isNativeWallpaperSupported()) return { bindings: [], items: [] };
     return nativePlugin.removeWallpaperFolder({ folderId });
   },
 
   async listNativeWallpapers(): Promise<NativeListResponse> {
-    if (!isNativeWallpaperSupported()) {
-      return { items: [], storageBytes: 0 };
-    }
+    if (!isNativeWallpaperSupported()) return { items: [], storageBytes: 0 };
     try {
       return await nativePlugin.listNativeWallpapers();
     } catch {
@@ -248,16 +180,12 @@ export const wallpaperBridge = {
   },
 
   async importNativeWallpaper(): Promise<NativeImportResponse> {
-    if (!isNativeWallpaperSupported()) {
-      throw new Error('仅 Android 原生环境支持 FFmpeg 自动转码导入');
-    }
+    if (!isNativeWallpaperSupported()) throw new Error('仅 Android 原生环境支持 FFmpeg 自动转码导入');
     return nativePlugin.importNativeWallpaper();
   },
 
   async deleteNativeWallpaper(id: string): Promise<NativeListResponse> {
-    if (!isNativeWallpaperSupported()) {
-      return { items: [], storageBytes: 0 };
-    }
+    if (!isNativeWallpaperSupported()) return { items: [], storageBytes: 0 };
     return nativePlugin.deleteNativeWallpaper({ id });
   },
 
@@ -265,9 +193,7 @@ export const wallpaperBridge = {
     id: string,
     options?: { force?: boolean; targetFormat?: TranscodeTargetFormat },
   ): Promise<TranscodeFolderResponse> {
-    if (!isNativeWallpaperSupported()) {
-      throw new Error('仅 Android 原生环境支持自动转码修复');
-    }
+    if (!isNativeWallpaperSupported()) throw new Error('仅 Android 原生环境支持自动转码修复');
     return nativePlugin.transcodeFolderWallpaper({
       id,
       force: options?.force ?? false,
@@ -279,9 +205,7 @@ export const wallpaperBridge = {
     id: string,
     options?: { force?: boolean; targetFormat?: TranscodeTargetFormat },
   ): Promise<RetranscodeNativeResponse> {
-    if (!isNativeWallpaperSupported()) {
-      throw new Error('仅 Android 原生环境支持强制重转');
-    }
+    if (!isNativeWallpaperSupported()) throw new Error('仅 Android 原生环境支持强制重转');
     return nativePlugin.retranscodeNativeWallpaper({
       id,
       force: options?.force ?? true,
@@ -295,9 +219,7 @@ export const wallpaperBridge = {
   },
 
   async getWallpaperStorageStats(): Promise<WallpaperStorageStatsResponse> {
-    if (!isNativeWallpaperSupported()) {
-      return { bytes: 0, nativeCount: 0, cacheCount: 0 };
-    }
+    if (!isNativeWallpaperSupported()) return { bytes: 0, nativeCount: 0, cacheCount: 0 };
     try {
       return await nativePlugin.getWallpaperStorageStats();
     } catch {
@@ -307,26 +229,12 @@ export const wallpaperBridge = {
 
   async consumeTranscodeRecovery(): Promise<TranscodeRecoveryState> {
     if (!isNativeWallpaperSupported()) {
-      return {
-        recovered: false,
-        crashedId: '',
-        title: '',
-        reason: '',
-        crashedAt: 0,
-        failedRecords: [],
-      };
+      return { recovered: false, crashedId: '', title: '', reason: '', crashedAt: 0, failedRecords: [] };
     }
     try {
       return await nativePlugin.consumeTranscodeRecovery();
     } catch {
-      return {
-        recovered: false,
-        crashedId: '',
-        title: '',
-        reason: '',
-        crashedAt: 0,
-        failedRecords: [],
-      };
+      return { recovered: false, crashedId: '', title: '', reason: '', crashedAt: 0, failedRecords: [] };
     }
   },
 
@@ -397,9 +305,7 @@ export const wallpaperBridge = {
           nativePlugin.probeWallpaperCompat({ id }),
           timeoutPromise,
         ]);
-        if (res.found) {
-          probeCache.set(key, res);
-        }
+        if (res.found) probeCache.set(key, res);
         return res;
       } catch {
         return makeFailOpenProbeResult(id, '前置快检异常已放行');
@@ -412,12 +318,8 @@ export const wallpaperBridge = {
     return promise;
   },
 
-  addTranscodeProgressListener(
-    handler: (event: TranscodeProgressEvent) => void,
-  ): () => void {
-    if (!isNativeWallpaperSupported()) {
-      return () => {};
-    }
+  addTranscodeProgressListener(handler: (event: TranscodeProgressEvent) => void): () => void {
+    if (!isNativeWallpaperSupported()) return () => {};
     let disposed = false;
     let handle: PluginListenerHandle | null = null;
     void nativePlugin
@@ -425,11 +327,8 @@ export const wallpaperBridge = {
         if (!disposed) handler(ev);
       })
       .then((h) => {
-        if (disposed) {
-          void h.remove();
-        } else {
-          handle = h;
-        }
+        if (disposed) void h.remove();
+        else handle = h;
       })
       .catch(() => {});
     return () => {

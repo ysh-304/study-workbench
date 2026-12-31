@@ -16,9 +16,6 @@ import type { ActiveFocusState, FocusMode, FocusSession } from '../types/models'
 import { getLocalDateKey } from '../utils/dateStats';
 import {
   checkFocusGuardPermissions,
-  computeMonotonicRemainingSec,
-  generateRandomPin,
-  normalizeLockMotto,
   openFocusAccessibilitySettings,
   openFocusAppDetailsSettings,
   openFocusBatteryOptimizationSettings,
@@ -30,8 +27,13 @@ import {
   startNativeFocusGuard,
   stopNativeFocusGuard,
   type FocusGuardPermissions,
+} from '../native/focusGuardBridge';
+import {
+  computeMonotonicRemainingSec,
+  generateRandomPin,
+  normalizeLockMotto,
 } from '../utils/focusGuard';
-import { useStudyData, useThemeWallpaper, useToastActions, useUiNav } from './WorkbenchContext';
+import { useStudyData, useThemeSettings, useToastActions, useUiNav } from './WorkbenchContext';
 
 export interface StartFocusOptions {
   mode: FocusMode;
@@ -86,7 +88,7 @@ function computeElapsedMs(state: ActiveFocusState | null, nowMs: number): number
 
 export function FocusProvider({ children }: { children: ReactNode }) {
   const { ready, initialActiveFocus, recordSession } = useStudyData();
-  const { settings, updateSettings } = useThemeWallpaper();
+  const { settings, updateSettings } = useThemeSettings();
   const { pushToast } = useToastActions();
   const { setIsImmersive } = useUiNav();
 

@@ -1,6 +1,6 @@
 import { LockKeyhole, Maximize2, Pause, Play, ShieldCheck, Sprout } from 'lucide-react';
 import { useFocusClock, useFocusState } from '../../context/FocusContext';
-import { useThemeWallpaper, useUiNav } from '../../context/WorkbenchContext';
+import { useThemeSettings, useUiNav } from '../../context/WorkbenchContext';
 import { formatTimerSeconds } from '../../utils/dateStats';
 
 const QUICK_MINUTES = [25, 45, 60] as const;
@@ -8,7 +8,7 @@ const QUICK_MINUTES = [25, 45, 60] as const;
 export function FocusHeroCard() {
   const { active, isForceLockActive } = useFocusState();
   const { displaySec } = useFocusClock();
-  const { settings, updateSettings } = useThemeWallpaper();
+  const { settings, updateSettings } = useThemeSettings();
   const { setActiveModule, setIsImmersive } = useUiNav();
 
   const isLocked = Boolean(active?.forceLock || isForceLockActive);

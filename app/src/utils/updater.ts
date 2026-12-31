@@ -1,6 +1,16 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
-import type { PluginListenerHandle } from '@capacitor/core';
-import { Share } from '@capacitor/share';
+import { isNativePlatform } from '../native/platform';
+import {
+  addDownloadProgressListener,
+  nativeCanInstall,
+  nativeCheckCachedApk,
+  nativeDownloadAndVerifyApk,
+  nativeFetchText,
+  nativeInstallApk,
+  nativeOpenInstallSettings,
+  nativeSaveApkToDownloads,
+  nativeShareApk,
+  type CachedApkResult,
+} from '../native/updaterBridge';
 import {
   buildApkCandidateUrls,
   buildUpdateCheckTasks,
@@ -18,65 +28,12 @@ export {
   compareVersions,
   createFallbackCurrentReleaseInfo,
   isAllowedGithubExternalUrl,
+  type CachedApkResult,
   type RemoteReleaseInfo,
 };
 
 export const AUTO_UPDATE_STORAGE_KEY = 'swb_auto_update_enabled';
 export const IGNORED_UPDATE_VERSION_KEY = 'swb_ignored_update_version';
-
-export interface CachedApkResult {
-  version: string;
-  filePath: string;
-  contentUri: string;
-  sizeBytes: number;
-}
-
-interface DownloadProgressEvent {
-  percent: number;
-  stage?: string;
-  downloadedBytes?: number;
-  totalBytes?: number;
-}
-
-interface ApkUpdaterNativePlugin {
-  canInstall(): Promise<{ granted: boolean }>;
-  openInstallSettings(): Promise<{ granted: boolean; started?: boolean; error?: string }>;
-  fetchText(options: {
-    url: string;
-    timeoutMs?: number;
-  }): Promise<{
-    ok: boolean;
-    status: number;
-    body: string;
-  }>;
-  checkCachedApk(options: { filePath: string }): Promise<{ exists: boolean; sizeBytes: number }>;
-  downloadAndVerifyApk(options: {
-    urls: string[];
-    fileName: string;
-    expectedSha256?: string;
-  }): Promise<{
-    ok: boolean;
-    filePath: string;
-    contentUri: string;
-    sizeBytes: number;
-    usedUrl: string;
-  }>;
-  installApk(options: { filePath: string }): Promise<{
-    started?: boolean;
-    granted?: boolean;
-    error?: string;
-  }>;
-  saveApkToDownloads(options: { filePath: string; fileName: string }): Promise<{
-    ok: boolean;
-    savedPath: string;
-  }>;
-  addListener(
-    eventName: 'downloadProgress',
-    listenerFunc: (event: DownloadProgressEvent) => void,
-  ): Promise<PluginListenerHandle>;
-}
-
-const ApkUpdater = registerPlugin<ApkUpdaterNativePlugin>('ApkUpdater');
 
 export function getAutoUpdateEnabled(): boolean {
   try {
@@ -109,12 +66,9 @@ async function fetchWithTimeout(url: string, timeoutMs = 4500): Promise<Response
 }
 
 async function fetchJsonSmart(url: string, timeoutMs = 4500): Promise<unknown> {
-  if (Capacitor.isNativePlatform()) {
-    const nativeRes = await ApkUpdater.fetchText({ url, timeoutMs });
-    if (!nativeRes || typeof nativeRes.body !== 'string') {
-      throw new Error('原生更新请求未返回有效内容');
-    }
-    return JSON.parse(nativeRes.body) as unknown;
+  if (isNativePlatform()) {
+    const body = await nativeFetchText(url, timeoutMs);
+    return JSON.parse(body) as unknown;
   }
   const res = await fetchWithTimeout(url, timeoutMs);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -124,7 +78,7 @@ async function fetchJsonSmart(url: string, timeoutMs = 4500): Promise<unknown> {
 export async function checkForAppUpdate(): Promise<
   { ok: true; info: RemoteReleaseInfo } | { ok: false; error: string }
 > {
-  const tasks = buildUpdateCheckTasks(Capacitor.isNativePlatform(), Date.now());
+  const tasks = buildUpdateCheckTasks(isNativePlatform(), Date.now());
 
   return new Promise((resolve) => {
     const validInfos: RemoteReleaseInfo[] = [];
@@ -171,30 +125,15 @@ export async function checkForAppUpdate(): Promise<
 
 export function openExternalDownload(url: string): void {
   if (!isAllowedGithubExternalUrl(url)) return;
-  if (Capacitor.isNativePlatform()) {
+  if (isNativePlatform()) {
     window.location.href = url;
     return;
   }
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
-export async function checkNativeInstallPermission(): Promise<boolean> {
-  if (!Capacitor.isNativePlatform()) return true;
-  try {
-    return Boolean((await ApkUpdater.canInstall()).granted);
-  } catch {
-    return false;
-  }
-}
-
-export async function requestNativeInstallPermission(): Promise<boolean> {
-  if (!Capacitor.isNativePlatform()) return true;
-  try {
-    return Boolean((await ApkUpdater.openInstallSettings()).granted);
-  } catch {
-    return false;
-  }
-}
+export const checkNativeInstallPermission = nativeCanInstall;
+export const requestNativeInstallPermission = nativeOpenInstallSettings;
 
 let lastCachedApk: CachedApkResult | null = null;
 let inFlightDownload: Promise<
@@ -212,14 +151,11 @@ export async function downloadVerifiedApkInApp(
 ): Promise<{ ok: true; cached: CachedApkResult } | { ok: false; message: string }> {
   const existing = getCachedApkForVersion(info.version);
   if (existing) {
-    if (Capacitor.isNativePlatform()) {
-      try {
-        const check = await ApkUpdater.checkCachedApk({ filePath: existing.filePath });
-        if (check?.exists) {
-          onProgress(100, '安装包已在本地校验就绪');
-          return { ok: true, cached: existing };
-        }
-      } catch {}
+    if (isNativePlatform()) {
+      if (await nativeCheckCachedApk(existing.filePath)) {
+        onProgress(100, '安装包已在本地校验就绪');
+        return { ok: true, cached: existing };
+      }
       lastCachedApk = null;
     } else {
       onProgress(100, '安装包已在本地校验就绪');
@@ -227,7 +163,7 @@ export async function downloadVerifiedApkInApp(
     }
   }
 
-  if (!Capacitor.isNativePlatform()) {
+  if (!isNativePlatform()) {
     if (isAllowedGithubExternalUrl(info.releasePageUrl)) {
       openExternalDownload(info.releasePageUrl);
     }
@@ -241,9 +177,9 @@ export async function downloadVerifiedApkInApp(
 
   const fileName = `学习工作台-v${info.version}.apk`;
   inFlightDownload = (async () => {
-    let listener: PluginListenerHandle | null = null;
+    let listener: { remove: () => Promise<void> } | null = null;
     try {
-      listener = await ApkUpdater.addListener('downloadProgress', (evt) => {
+      listener = await addDownloadProgressListener((evt) => {
         onProgress(
           typeof evt.percent === 'number' ? evt.percent : 10,
           evt.stage || '正在下载更新包…',
@@ -251,7 +187,7 @@ export async function downloadVerifiedApkInApp(
       });
 
       onProgress(2, '正在连接高速更新节点…');
-      const dlRes = await ApkUpdater.downloadAndVerifyApk({
+      const dlRes = await nativeDownloadAndVerifyApk({
         urls:
           info.candidateUrls && info.candidateUrls.length > 0
             ? info.candidateUrls
@@ -288,7 +224,7 @@ export async function triggerNativeApkInstall(
   filePath: string,
 ): Promise<{ ok: boolean; message: string }> {
   try {
-    const res = await ApkUpdater.installApk({ filePath });
+    const res = await nativeInstallApk(filePath);
     if (res.started) {
       return { ok: true, message: '已调起系统安装界面，确认更新即可保留本地数据升级' };
     }
@@ -310,7 +246,7 @@ export async function shareVerifiedApkToQQ(
   cached: CachedApkResult,
 ): Promise<{ ok: boolean; message: string }> {
   try {
-    await Share.share({
+    await nativeShareApk({
       title: `学习工作台 v${cached.version} 更新包`,
       text: `学习工作台 v${cached.version} 安装包`,
       url: cached.contentUri,
@@ -328,10 +264,7 @@ export async function saveVerifiedApkToPhoneDownloads(
 ): Promise<{ ok: boolean; message: string }> {
   try {
     const fileName = `学习工作台-v${cached.version}.apk`;
-    const res = await ApkUpdater.saveApkToDownloads({
-      filePath: cached.filePath,
-      fileName,
-    });
+    const res = await nativeSaveApkToDownloads(cached.filePath, fileName);
     return { ok: true, message: `已保存至文件管理 ${res.savedPath}` };
   } catch (err) {
     const msg = err instanceof Error ? err.message : '保存失败';

@@ -9,7 +9,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { getModuleById, getOrderedEnabledModules } from '../../core/moduleRegistry';
-import { useStudyData, useThemeWallpaper, useUiNav } from '../../context/WorkbenchContext';
+import { useStudyData, useThemeSettings, useUiNav } from '../../context/WorkbenchContext';
 import { ModalDialog } from '../common/ModalDialog';
 
 interface PaletteAction {
@@ -29,7 +29,7 @@ export function CommandPalette() {
     setIsImmersive,
     setSelectedNoteId,
   } = useUiNav();
-  const { settings, effectiveTheme, updateSettings } = useThemeWallpaper();
+  const { settings, effectiveTheme, updateSettings } = useThemeSettings();
   const { notes, tasks, startFocusForTask } = useStudyData();
 
   const [query, setQuery] = useState('');

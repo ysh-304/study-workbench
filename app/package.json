@@ -1,6 +1,6 @@
 {
   "name": "study-workbench",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "test": "vitest run",
+    "arch:check": "node scripts/arch-check.mjs",
+    "check": "tsc --noEmit && node scripts/arch-check.mjs",
     "cap:sync": "npm run build && npx cap sync android"
   },
   "dependencies": {
