@@ -1,8 +1,8 @@
 {
-    "version":  "0.6.0",
+    "version":  "0.6.1",
     "publishedAt":  "2026-12-31",
-    "notes":  "1. 自习室新增双源音乐播放器可折叠浮动窗（顶栏入口 / 迷你条 / 展开玻璃窗三态切换，Pad 支持拖拽与方向键移位，手机自动贴底安全区停靠）；2. 本机离线曲库支持 Android SAF 目录扫描、单文件私有目录导入、ID3 元数据与内嵌专辑封面解析、进度/音量/顺序单曲随机控制，以及跨页面/息屏原生前台续播与通知栏锁屏控播卡片；3. 外部音乐模式支持通过通知使用权同步网易云/QQ音乐等歌名封面进度并切歌，未授权提供免权限媒体键盲控降级，且绝不读取任何消息通知内容；4. 音乐与白噪音支持独立音量混音，本机与外部音乐通过 AudioFocus 自动互斥；强制锁机期间支持窗内控播且「打开 App」严格遵守允许应用白名单；OLED 桌钟播放中显示低亮度微移控播条。",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.6.0/StudyWorkbench-v0.6.0.apk",
-    "apkSha256":  "c4b327680eb97cacc91614473de2253b1b1468b336e4f54e350e0f2651289018",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.6.0"
+    "notes":  "1. 外部音乐模式新增默认音乐软件自动发现与选择（含网易云/QQ音乐手机与平板版、vivo/OriginOS 音乐、汽水、Apple Music、Spotify 等），无论是否已有活跃会话均常驻显示 |\u003c ▶ \u003e| 控播键；2. 点击播放支持三阶自动唤醒：优先活跃会话直播 → 绑定 MediaBrowserService 与定向 ACTION_MEDIA_BUTTON 纯后台唤醒 → 若 1.5 秒内被系统冻结拦截且不在锁机禁区，自动冷启拉起触发播放并在具备悬浮窗权限时自动切回自习室；3. 迷你条播放键同步支持外部音乐一键唤醒，实时展示唤醒状态提示；4. 强制锁机期间冷启兜底严格遵守允许应用白名单，保障锁机安全边界。",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.6.1/StudyWorkbench-v0.6.1.apk",
+    "apkSha256":  "d00f1955a53c58444c4b7c65d63dbd9f86b99dd6e5b4d7dfd46a478336c6db91",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.6.1"
 }
