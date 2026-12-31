@@ -1,8 +1,8 @@
 {
-    "version":  "0.7.0",
+    "version":  "0.8.0",
     "publishedAt":  "2026-12-31",
-    "notes":  "1. 自习室音乐播放器改为常驻玻璃卡片（普通态常驻计时器下方、沉浸态常驻计时卡下方），移除悬浮弹窗遮挡与隐藏态；2. 新增双通道实时歌词：本机曲库离线支持同目录 .lrc、MP3/FLAC/M4A 内嵌歌词与手动导入 .lrc；外部音乐支持白名单状态栏实时歌词捕获（仅限音乐 App，忽略其他通知）+ 可选联网 LRC 多行滚动补全与本地缓存，支持点击歌词跳转与 ±0.5s 微调；3. 自习室普通态与沉浸态全面接入软件全局壁纸与自适应浅/深色液态玻璃，统一侧栏/顶栏/卡片视觉风格，支持在自习室一键直达全局壁纸中心。",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.7.0/StudyWorkbench-v0.7.0.apk",
-    "apkSha256":  "3f90d6beb7eb69c0db786123e3922c885557f68fb5b359888119920128ba719a",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.7.0"
+    "notes":  "1. 全应用 6 页新增通用「长按选中 + 二维自由网格拖放与缩放」卡片布局系统（宽屏 12 列 / 手机 4 列独立持久化，支持自由留白不强制上吸、拖动快照防乱屏回弹、3 向缩放手柄与键盘无障碍操作）\n2. 首页 7 张独立卡片支持隐藏与工具条胶囊一键恢复，平滑兼容旧版首页显隐与备份恢复\n3. 自习室普通态、待办、笔记、打卡、设置全页卡片容器自适应内部滚动，全屏沉浸模式与液态玻璃/锁机体验零回归",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.8.0/StudyWorkbench-v0.8.0.apk",
+    "apkSha256":  "dc22d429a54a2e66bcad2efb9ec6e03f207ed5506027e21c8317763ef81c3d65",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.8.0"
 }
