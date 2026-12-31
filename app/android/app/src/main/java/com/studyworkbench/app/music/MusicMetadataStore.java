@@ -52,6 +52,14 @@ final class MusicMetadataStore {
         String id, Uri uri, String displayName, String source, String folderId,
         long sizeBytes, Map<String, JSONObject> metaCache
     ) {
+        return extractTrackMeta(id, uri, displayName, source, folderId, sizeBytes, "", metaCache);
+    }
+
+    MusicTrack extractTrackMeta(
+        String id, Uri uri, String displayName, String source, String folderId,
+        long sizeBytes, String lrcUri, Map<String, JSONObject> metaCache
+    ) {
+        String safeLrcUri = lrcUri != null ? lrcUri : "";
         String cacheKey = id + "|" + sizeBytes;
         if (metaCache != null && metaCache.containsKey(cacheKey)) {
             JSONObject cached = metaCache.get(cacheKey);
@@ -59,7 +67,7 @@ final class MusicMetadataStore {
             return new MusicTrack(
                 id, cached.optString("title", "未知曲目"), cached.optString("artist", ""),
                 cached.optString("album", ""), cached.optLong("durationMs", 0L), uri.toString(),
-                source, folderId, readCoverDataUrl(coverFile), coverFile, sizeBytes
+                source, folderId, readCoverDataUrl(coverFile), coverFile, sizeBytes, safeLrcUri
             );
         }
 
@@ -107,7 +115,7 @@ final class MusicMetadataStore {
             } catch (Throwable ignored) {}
             metaCache.put(cacheKey, obj);
         }
-        return new MusicTrack(id, title, artist, album, durationMs, uri.toString(), source, folderId, coverDataUrl, coverFileName, sizeBytes);
+        return new MusicTrack(id, title, artist, album, durationMs, uri.toString(), source, folderId, coverDataUrl, coverFileName, sizeBytes, safeLrcUri);
     }
 
     String saveCompressedCover(String id, byte[] rawBytes) {

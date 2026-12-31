@@ -1,8 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { BUILTIN_AMBIENT_SOUNDS, getSceneById } from '../../core/scenes';
+import { BUILTIN_AMBIENT_SOUNDS } from '../../core/scenes';
 import { DEFAULT_LOCK_MOTTO } from '../../db/defaults';
 import { useFocusClock, useFocusState } from '../../context/FocusContext';
-import { useMusicPlayer } from '../../context/MusicPlayerContext';
 import {
   useStudyData,
   useThemeSettings,
@@ -20,15 +19,18 @@ import { FocusImmersiveView } from './FocusImmersiveView';
 import { FocusTimerPanel } from './FocusTimerPanel';
 import { ImmersiveDeskClock } from './ImmersiveDeskClock';
 import { LockMottoModal } from './LockMottoModal';
-import { FocusMusicWindow } from './music/FocusMusicWindow';
+import { FocusMusicCard } from './music/FocusMusicCard';
 import { WebLockOverlay } from './WebLockOverlay';
 
 const SceneAudioDrawer = lazy(() =>
   import('./SceneAudioDrawer').then((m) => ({ default: m.SceneAudioDrawer })),
 );
 
-const GLASS_CARD_CLASS =
-  'rounded-3xl border border-white/15 bg-slate-950/48 text-white shadow-xl backdrop-blur-xl';
+const WallpaperStudioModal = lazy(() =>
+  import('../settings/WallpaperStudioModal').then((m) => ({ default: m.WallpaperStudioModal })),
+);
+
+const GLASS_CARD_CLASS = 'wb-card rounded-3xl';
 
 export function FocusStudioView() {
   const { settings, updateSettings } = useThemeSettings();
@@ -53,11 +55,6 @@ export function FocusStudioView() {
     requestAccessibility,
   } = useFocusState();
   const { displaySec, progress } = useFocusClock();
-  const { windowMode: musicWindowMode, setWindowMode: setMusicWindowMode, isAnyMusicPlaying } =
-    useMusicPlayer();
-  const handleToggleMusic = () => {
-    setMusicWindowMode(musicWindowMode === 'hidden' ? 'expanded' : 'hidden');
-  };
 
   const [mode, setMode] = useState<FocusMode>(settings.defaultFocusMode);
   const [durationMin, setDurationMin] = useState<number>(settings.pomodoroFocusMin);
@@ -68,6 +65,7 @@ export function FocusStudioView() {
   const [forceLock, setForceLock] = useState(settings.forceLockDefault);
 
   const [sceneDrawerOpen, setSceneDrawerOpen] = useState(false);
+  const [wallpaperModalOpen, setWallpaperModalOpen] = useState(false);
   const [mottoModalOpen, setMottoModalOpen] = useState(false);
   const [appsModalOpen, setAppsModalOpen] = useState(false);
   const [deskClockOpen, setDeskClockOpen] = useState(false);
@@ -105,6 +103,7 @@ export function FocusStudioView() {
         e.key === 'Escape' &&
         isImmersive &&
         !sceneDrawerOpen &&
+        !wallpaperModalOpen &&
         !mottoModalOpen &&
         !appsModalOpen &&
         !pinModal.open
@@ -114,11 +113,17 @@ export function FocusStudioView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [appsModalOpen, isImmersive, mottoModalOpen, pinModal.open, sceneDrawerOpen, setIsImmersive]);
+  }, [
+    appsModalOpen,
+    isImmersive,
+    mottoModalOpen,
+    pinModal.open,
+    sceneDrawerOpen,
+    setIsImmersive,
+    wallpaperModalOpen,
+  ]);
 
   const fs = settings.focusScreen;
-  const currentScene = getSceneById(fs.sceneId);
-  const sceneName = fs.sceneId.startsWith('custom:') ? '自定义场景' : currentScene.name;
   const soundLabel =
     fs.ambientSound === 'none'
       ? '静音'
@@ -205,7 +210,6 @@ export function FocusStudioView() {
         <FocusImmersiveView
           glassCardClass={GLASS_CARD_CLASS}
           focusScreen={fs}
-          sceneName={sceneName}
           soundLabel={soundLabel}
           active={active}
           displaySec={displaySec}
@@ -216,9 +220,6 @@ export function FocusStudioView() {
           lockMotto={lockMotto}
           allowedApps={active?.allowedApps ?? settings.focusAllowedApps}
           onOpenSceneDrawer={() => setSceneDrawerOpen(true)}
-          onToggleMusic={handleToggleMusic}
-          isMusicPlaying={isAnyMusicPlaying}
-          isMusicOpen={musicWindowMode !== 'hidden'}
           onOpenDeskClock={() => setDeskClockOpen(true)}
           onExitImmersive={() => setIsImmersive(false)}
           onStart={() => void handleStart()}
@@ -227,45 +228,51 @@ export function FocusStudioView() {
           onLaunchAllowedApp={(pkg, name) => void handleLaunchAllowedApp(pkg, name)}
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <FocusTimerPanel
-            glassCardClass={GLASS_CARD_CLASS}
-            active={active}
-            displaySec={displaySec}
-            progress={progress}
-            mode={mode}
-            durationMin={durationMin}
-            taskId={taskId}
-            subjectId={subjectId}
-            customTitle={customTitle}
-            soundLabel={soundLabel}
-            tasks={tasks}
-            todayPendingTasks={todayPendingTasks}
-            subjects={subjects}
-            pomodoroFocusMin={settings.pomodoroFocusMin}
-            customCountdownMin={settings.customCountdownMin}
-            onSelectMode={(nextMode, suggestedMin) => {
-              setMode(nextMode);
-              if (suggestedMin !== undefined) setDurationMin(suggestedMin);
-            }}
-            onDurationChange={setDurationMin}
-            onTaskChange={(nextId, nextSubjectId) => {
-              setTaskId(nextId);
-              if (nextSubjectId) setSubjectId(nextSubjectId);
-            }}
-            onSubjectChange={setSubjectId}
-            onCustomTitleChange={setCustomTitle}
-            onOpenSceneDrawer={() => setSceneDrawerOpen(true)}
-            onToggleMusic={handleToggleMusic}
-            isMusicPlaying={isAnyMusicPlaying}
-            isMusicOpen={musicWindowMode !== 'hidden'}
-            onEnterImmersive={() => setIsImmersive(true)}
-            onStart={() => void handleStart()}
-            onPauseOrResume={handlePauseOrResume}
-            onFinish={() => requestGuardedAction('finish', '提前结算')}
-            onOpenDeskClock={() => setDeskClockOpen(true)}
-            onSimulateWebLock={simulateWebLockOverlay}
-          />
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-7">
+            <FocusTimerPanel
+              glassCardClass={GLASS_CARD_CLASS}
+              active={active}
+              displaySec={displaySec}
+              progress={progress}
+              mode={mode}
+              durationMin={durationMin}
+              taskId={taskId}
+              subjectId={subjectId}
+              customTitle={customTitle}
+              soundLabel={soundLabel}
+              tasks={tasks}
+              todayPendingTasks={todayPendingTasks}
+              subjects={subjects}
+              pomodoroFocusMin={settings.pomodoroFocusMin}
+              customCountdownMin={settings.customCountdownMin}
+              onSelectMode={(nextMode, suggestedMin) => {
+                setMode(nextMode);
+                if (suggestedMin !== undefined) setDurationMin(suggestedMin);
+              }}
+              onDurationChange={setDurationMin}
+              onTaskChange={(nextId, nextSubjectId) => {
+                setTaskId(nextId);
+                if (nextSubjectId) setSubjectId(nextSubjectId);
+              }}
+              onSubjectChange={setSubjectId}
+              onCustomTitleChange={setCustomTitle}
+              onOpenSceneDrawer={() => setSceneDrawerOpen(true)}
+              onEnterImmersive={() => setIsImmersive(true)}
+              onStart={() => void handleStart()}
+              onPauseOrResume={handlePauseOrResume}
+              onFinish={() => requestGuardedAction('finish', '提前结算')}
+              onOpenDeskClock={() => setDeskClockOpen(true)}
+              onSimulateWebLock={simulateWebLockOverlay}
+            />
+
+            <FocusMusicCard
+              glassCardClass={GLASS_CARD_CLASS}
+              variant="panel"
+              isForceLockActive={Boolean(active?.forceLock)}
+              allowedApps={active?.allowedApps ?? settings.focusAllowedApps}
+            />
+          </div>
 
           <FocusGuardPanel
             glassCardClass={GLASS_CARD_CLASS}
@@ -306,7 +313,22 @@ export function FocusStudioView() {
 
       {sceneDrawerOpen && (
         <Suspense fallback={null}>
-          <SceneAudioDrawer open={sceneDrawerOpen} onClose={() => setSceneDrawerOpen(false)} />
+          <SceneAudioDrawer
+            open={sceneDrawerOpen}
+            onClose={() => setSceneDrawerOpen(false)}
+            onOpenGlobalWallpaper={() => {
+              setSceneDrawerOpen(false);
+              setWallpaperModalOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+      {wallpaperModalOpen && (
+        <Suspense fallback={null}>
+          <WallpaperStudioModal
+            open={wallpaperModalOpen}
+            onClose={() => setWallpaperModalOpen(false)}
+          />
         </Suspense>
       )}
       <LockMottoModal
@@ -352,11 +374,6 @@ export function FocusStudioView() {
         onReturn={dismissWebLockOverlay}
         onUnlocked={() => void finishFocus('abandoned', '锁屏密码提前解除')}
         onLaunchAllowedApp={(pkg, name) => void handleLaunchAllowedApp(pkg, name)}
-      />
-      <FocusMusicWindow
-        isImmersive={isImmersive}
-        isForceLockActive={Boolean(active?.forceLock)}
-        allowedApps={active?.allowedApps ?? settings.focusAllowedApps}
       />
     </>
   );

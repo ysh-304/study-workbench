@@ -1,5 +1,6 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type {
+  ExternalLiveLyricSnapshot,
   ExternalMusicStatus,
   ExternalWakeState,
   InstalledMusicApp,
@@ -7,6 +8,8 @@ import type {
   MusicFolderBinding,
   MusicPlayMode,
   MusicTrackItem,
+  OnlineLyricsPayload,
+  TrackLyricsPayload,
 } from '../types/models';
 import { isNativeAndroid } from './platform';
 
@@ -49,6 +52,16 @@ interface MusicPlayerPluginContract {
     packageName: string;
     allowColdLaunchFallback: boolean;
   }): Promise<ExternalMusicStatus>;
+  getTrackLyrics(options: { trackId: string }): Promise<TrackLyricsPayload>;
+  importLyricsForTrack(options: { trackId: string }): Promise<TrackLyricsPayload>;
+  getExternalLiveLyric(): Promise<ExternalLiveLyricSnapshot>;
+  fetchOnlineLyrics(options: {
+    title: string;
+    artist: string;
+    durationMs: number;
+    allowNetwork: boolean;
+    forceRefresh: boolean;
+  }): Promise<OnlineLyricsPayload>;
   addListener(
     eventName: 'localStateChanged',
     listenerFunc: (state: LocalMusicPlaybackState) => void,
@@ -60,6 +73,10 @@ interface MusicPlayerPluginContract {
   addListener(
     eventName: 'externalWakeStateChanged',
     listenerFunc: (state: ExternalWakeState) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'externalLyricChanged',
+    listenerFunc: (snapshot: ExternalLiveLyricSnapshot) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -82,6 +99,27 @@ export const DEFAULT_EXTERNAL_MUSIC_STATUS: ExternalMusicStatus = {
   selectedPackage: '',
   systemVolume: 0.6,
   sessions: [],
+};
+
+export const DEFAULT_EXTERNAL_LIVE_LYRIC: ExternalLiveLyricSnapshot = {
+  packageName: '',
+  line: '',
+  previousLine: '',
+  updatedAtWallMs: 0,
+};
+
+const EMPTY_TRACK_LYRICS: TrackLyricsPayload = {
+  found: false,
+  source: 'none',
+  rawLyrics: '',
+};
+
+const EMPTY_ONLINE_LYRICS: OnlineLyricsPayload = {
+  found: false,
+  source: 'none',
+  syncedLyrics: '',
+  plainLyrics: '',
+  fromCache: false,
 };
 
 export function isNativeMusicSupported(): boolean {
@@ -185,6 +223,49 @@ export const musicBridge = {
   ): Promise<ExternalMusicStatus> {
     if (!isNativeAndroid()) return DEFAULT_EXTERNAL_MUSIC_STATUS;
     return MusicPlayer.wakeAndPlayExternal({ packageName, allowColdLaunchFallback });
+  },
+  async getTrackLyrics(trackId: string): Promise<TrackLyricsPayload> {
+    if (!isNativeAndroid() || !trackId) return EMPTY_TRACK_LYRICS;
+    return MusicPlayer.getTrackLyrics({ trackId });
+  },
+  async importLyricsForTrack(trackId: string): Promise<TrackLyricsPayload> {
+    if (!isNativeAndroid() || !trackId) return { ...EMPTY_TRACK_LYRICS, cancelled: true };
+    return MusicPlayer.importLyricsForTrack({ trackId });
+  },
+  async getExternalLiveLyric(): Promise<ExternalLiveLyricSnapshot> {
+    if (!isNativeAndroid()) return DEFAULT_EXTERNAL_LIVE_LYRIC;
+    return MusicPlayer.getExternalLiveLyric();
+  },
+  async fetchOnlineLyrics(options: {
+    title: string;
+    artist: string;
+    durationMs: number;
+    allowNetwork: boolean;
+    forceRefresh?: boolean;
+  }): Promise<OnlineLyricsPayload> {
+    if (!isNativeAndroid() || !options.title.trim()) return EMPTY_ONLINE_LYRICS;
+    return MusicPlayer.fetchOnlineLyrics({
+      title: options.title,
+      artist: options.artist,
+      durationMs: Math.max(0, Math.round(options.durationMs || 0)),
+      allowNetwork: options.allowNetwork,
+      forceRefresh: Boolean(options.forceRefresh),
+    });
+  },
+  addExternalLyricListener(listener: (snapshot: ExternalLiveLyricSnapshot) => void): () => void {
+    if (!isNativeAndroid()) return () => {};
+    let handle: PluginListenerHandle | null = null;
+    let disposed = false;
+    void MusicPlayer.addListener('externalLyricChanged', listener)
+      .then((h) => {
+        if (disposed) void h.remove();
+        else handle = h;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (handle) void handle.remove();
+    };
   },
   addExternalWakeListener(listener: (state: ExternalWakeState) => void): () => void {
     if (!isNativeAndroid()) return () => {};

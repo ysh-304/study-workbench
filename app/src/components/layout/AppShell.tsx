@@ -18,7 +18,7 @@ import { formatTimerSeconds, getLocalDateKey } from '../../utils/dateStats';
 import { CommandPalette } from './CommandPalette';
 import { StudyBackdrop } from './StudyBackdrop';
 
-function LiveFocusPill({ translucent }: { translucent: boolean }) {
+function LiveFocusPill() {
   const { active, isForceLockActive } = useFocusState();
   const { displaySec } = useFocusClock();
   const { setActiveModule } = useUiNav();
@@ -29,11 +29,7 @@ function LiveFocusPill({ translucent }: { translucent: boolean }) {
     <button
       type="button"
       onClick={() => setActiveModule('focus')}
-      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold tabular-nums transition ${
-        translucent
-          ? 'border border-white/25 bg-white/15 text-white hover:bg-white/25'
-          : 'bg-accent text-white hover:bg-accent-hover'
-      }`}
+      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-accent px-3 text-xs font-semibold text-white tabular-nums transition hover:bg-accent-hover"
     >
       {isForceLockActive ? (
         <LockKeyhole className="h-3.5 w-3.5" aria-hidden="true" />
@@ -85,12 +81,8 @@ export function AppShell({
       {/* Pad 及桌面侧栏 */}
       {!isImmersive && (
         <aside
-          className={`relative z-20 hidden shrink-0 flex-col border-r transition-[width] duration-200 md:flex ${
+          className={`wb-glass-chrome relative z-20 hidden shrink-0 flex-col border-r border-border-subtle bg-sidebar text-txt transition-[width] duration-200 md:flex ${
             sidebarCollapsed ? 'w-[72px]' : 'w-[216px]'
-          } ${
-            isStudySurface
-              ? 'border-white/15 bg-slate-950/38 text-white backdrop-blur-xl'
-              : 'wb-glass-chrome border-border-subtle bg-sidebar text-txt'
           }`}
           style={{
             paddingTop: 'var(--safe-top)',
@@ -113,13 +105,9 @@ export function AppShell({
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeModule === item.id;
-              const iconColor = isStudySurface
-                ? active
-                  ? 'text-white'
-                  : 'text-white/75'
-                : active
-                  ? 'text-accent'
-                  : item.iconColorClass ?? 'text-txt-secondary';
+              const iconColor = active
+                ? 'text-accent'
+                : item.iconColorClass ?? 'text-txt-secondary';
               return (
                 <button
                   key={item.id}
@@ -131,12 +119,8 @@ export function AppShell({
                     sidebarCollapsed ? 'justify-center px-0' : ''
                   } ${
                     active
-                      ? isStudySurface
-                        ? 'bg-white/20 font-semibold text-white'
-                        : 'bg-accent-soft font-semibold text-accent'
-                      : isStudySurface
-                        ? 'font-medium text-white/75 hover:bg-white/10 hover:text-white'
-                        : 'font-medium text-txt-secondary hover:bg-hover hover:text-txt'
+                      ? 'bg-accent-soft font-semibold text-accent'
+                      : 'font-medium text-txt-secondary hover:bg-hover hover:text-txt'
                   }`}
                 >
                   <span className={`relative shrink-0 ${iconColor}`}>
@@ -161,22 +145,18 @@ export function AppShell({
             })}
           </nav>
 
-          <div className="shrink-0 space-y-2 border-t px-2.5 py-3 border-current/10">
+          <div className="shrink-0 space-y-2 border-t border-border-subtle px-2.5 py-3">
             {!sidebarCollapsed && (
               <div className="px-1">
-                <LiveFocusPill translucent={isStudySurface} />
+                <LiveFocusPill />
               </div>
             )}
             <button
               type="button"
               onClick={toggleSidebarCollapsed}
               aria-label={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
-              className={`touch-min flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium transition ${
+              className={`touch-min flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-txt-muted transition hover:bg-hover hover:text-txt ${
                 sidebarCollapsed ? 'justify-center px-0' : ''
-              } ${
-                isStudySurface
-                  ? 'text-white/75 hover:bg-white/10 hover:text-white'
-                  : 'text-txt-muted hover:bg-hover hover:text-txt'
               }`}
             >
               {sidebarCollapsed ? (
@@ -197,11 +177,7 @@ export function AppShell({
         {/* 顶栏（沉浸态隐藏） */}
         {!isImmersive && (
           <header
-            className={`flex shrink-0 items-center justify-between gap-2 px-4 md:px-5 lg:px-6 ${
-              isStudySurface
-                ? 'border-b border-white/15 bg-slate-950/32 text-white backdrop-blur-xl'
-                : 'wb-glass-chrome border-b border-border-subtle/70 bg-[var(--bg-header)] text-txt backdrop-blur-md'
-            }`}
+            className="wb-glass-chrome flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle/70 bg-[var(--bg-header)] px-4 text-txt backdrop-blur-md md:px-5 lg:px-6"
             style={{
               paddingTop: 'var(--safe-top)',
               paddingRight: 'max(1rem, var(--safe-right))',
@@ -218,17 +194,13 @@ export function AppShell({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              <LiveFocusPill translucent={isStudySurface} />
+              <LiveFocusPill />
 
               <button
                 type="button"
                 onClick={() => setCommandPaletteOpen(true)}
                 aria-label="打开全局检索"
-                className={`touch-min inline-flex h-9 items-center gap-2 rounded-full border px-3 text-xs font-medium transition sm:w-44 lg:w-52 ${
-                  isStudySurface
-                    ? 'border-white/20 bg-white/10 text-white/90 hover:bg-white/20'
-                    : 'border-border-subtle bg-card text-txt-muted shadow-xs hover:border-border-strong hover:text-txt'
-                }`}
+                className="touch-min inline-flex h-9 items-center gap-2 rounded-full border border-border-subtle bg-card px-3 text-xs font-medium text-txt-muted shadow-xs transition hover:border-border-strong hover:text-txt sm:w-44 lg:w-52"
               >
                 <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span className="hidden truncate sm:inline">检索</span>
@@ -242,7 +214,7 @@ export function AppShell({
                     setIsImmersive(true);
                   }}
                   aria-label="进入全屏沉浸自习室"
-                  className="touch-min inline-flex h-9 w-9 items-center justify-center rounded-full text-white/90 transition hover:bg-white/15"
+                  className="touch-min inline-flex h-9 w-9 items-center justify-center rounded-full border border-border-subtle bg-card text-txt-secondary transition hover:bg-hover hover:text-txt"
                 >
                   <Maximize2 className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -254,11 +226,7 @@ export function AppShell({
                   void updateSettings({ theme: effectiveTheme === 'dark' ? 'light' : 'dark' })
                 }
                 aria-label={effectiveTheme === 'dark' ? '切换浅色主题' : '切换深色主题'}
-                className={`touch-min inline-flex h-9 w-9 items-center justify-center rounded-full border transition ${
-                  isStudySurface
-                    ? 'border-white/15 bg-white/10 text-white/90 hover:bg-white/20'
-                    : 'border-border-subtle bg-card text-txt-secondary hover:bg-hover hover:text-txt'
-                }`}
+                className="touch-min inline-flex h-9 w-9 items-center justify-center rounded-full border border-border-subtle bg-card text-txt-secondary transition hover:bg-hover hover:text-txt"
               >
                 {effectiveTheme === 'dark' ? (
                   <Sun className="h-4 w-4" aria-hidden="true" />
@@ -309,12 +277,8 @@ export function AppShell({
         {!isImmersive && (
           <nav
             aria-label="底部导航"
-            className={`fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t px-1 pt-1.5 backdrop-blur-xl md:hidden ${
-              isStudySurface
-                ? 'border-white/15 bg-slate-950/65 text-white'
-                : isGlassSurface
-                  ? 'wb-glass-chrome border-border-subtle bg-sidebar text-txt'
-                  : 'border-border-subtle bg-sidebar/92 text-txt'
+            className={`fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t border-border-subtle px-1 pt-1.5 text-txt backdrop-blur-xl md:hidden ${
+              isGlassSurface ? 'wb-glass-chrome bg-sidebar' : 'bg-sidebar/92'
             }`}
             style={{
               paddingBottom: 'max(0.5rem, var(--safe-bottom))',
@@ -332,13 +296,7 @@ export function AppShell({
                   onClick={() => setActiveModule(item.id)}
                   aria-current={active ? 'page' : undefined}
                   className={`flex min-h-[44px] min-w-[44px] flex-1 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition ${
-                    active
-                      ? isStudySurface
-                        ? 'text-sky-300'
-                        : 'text-accent'
-                      : isStudySurface
-                        ? 'text-white/70'
-                        : 'text-txt-muted'
+                    active ? 'text-accent' : 'text-txt-muted'
                   }`}
                 >
                   <span className="relative">

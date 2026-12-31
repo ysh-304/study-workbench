@@ -7,7 +7,7 @@ import type {
   StudyTask,
   Subject,
 } from '../types/models';
-import { DEFAULT_WALLPAPER_SETTINGS } from '../core/wallpapers';
+import { DEFAULT_WALLPAPER_SETTINGS, FOLLOW_GLOBAL_SCENE_ID } from '../core/wallpapers';
 import { DEFAULT_MUSIC_PLAYER_SETTINGS } from '../core/musicPlayer';
 
 export const CURRENT_SCHEMA_VERSION = 2;
@@ -79,7 +79,7 @@ export function createDefaultSettings(now = Date.now()): AppSettings {
       cards: DEFAULT_DASHBOARD_CARDS.map((card) => ({ ...card })),
     },
     focusScreen: {
-      sceneId: 'study-snow',
+      sceneId: FOLLOW_GLOBAL_SCENE_ID,
       particleOverride: 'auto',
       ambientSound: 'none',
       ambientVolume: 0.42,

@@ -437,26 +437,15 @@ html.wb-glass .wb-hero-card {
   -webkit-appearance: none;
 }
 
-/* 浮动音乐窗专用拖拽把手（仅作用于把手按钮，不影响正文与按钮点击） */
-.wb-drag-handle {
-  cursor: grab;
-  touch-action: none;
-  -webkit-user-select: none;
-  user-select: none;
-}
-.wb-drag-handle.dragging {
-  cursor: grabbing;
-}
-
-/* 音乐播放器原生 range 滑块（分离 WebKit / Firefox 规则块，遵循 Modern Web Guidance） */
+/* 音乐播放器原生 range 滑块（自适应浅/深色主题，分离 WebKit / Firefox 规则块） */
 .wb-music-slider {
   --slider-track-size: 0.25rem;
   --slider-thumb-size: 0.875rem;
   --slider-track-radius: 999px;
   --slider-thumb-radius: 50%;
-  --slider-track-color: rgba(255, 255, 255, 0.24);
-  --slider-fill-color: #38bdf8;
-  --slider-thumb-color: #f8fafc;
+  --slider-track-color: rgba(100, 116, 139, 0.28);
+  --slider-fill-color: var(--accent);
+  --slider-thumb-color: var(--accent);
   --slider-direction: to right;
   --attr-min: 0;
   --attr-max: 100;
@@ -472,6 +461,49 @@ html.wb-glass .wb-hero-card {
   border: 0;
   background: transparent;
   cursor: pointer;
+}
+
+/* 实时歌词滚动渐隐遮罩（遵循 Modern Web Guidance scrollability-affordance-hints） */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.wb-lyrics-scroll {
+  overflow-y: auto;
+  --fade-size: 1.75rem;
+  scroll-padding-block: var(--fade-size);
+}
+
+@supports (animation-timeline: scroll(self block)) {
+  .wb-lyrics-scroll {
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--fade-start) no-repeat no-clip,
+      linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--fade-end) no-repeat no-clip;
+    animation: wbLyricsRevealStart linear both, wbLyricsHideEnd linear both;
+    animation-timeline: scroll(self block);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
+}
+
+@keyframes wbLyricsRevealStart {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes wbLyricsHideEnd {
+  from {
+    --fade-end: var(--fade-size);
+  }
 }
 .wb-music-slider:focus-visible {
   outline: 2px solid var(--slider-fill-color);

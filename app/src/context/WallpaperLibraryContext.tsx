@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { resolveEffectiveTheme } from '../core/themes';
 import { buildImportedMediaRecord } from '../core/wallpaperMediaImport';
-import { applyTranscodeCrashRecovery } from '../core/wallpapers';
+import { applyTranscodeCrashRecovery, FOLLOW_GLOBAL_SCENE_ID } from '../core/wallpapers';
 import { dbDeleteMediaBlob, dbGetAllMediaBlobs, dbSaveMediaBlob } from '../db/database';
 import { addAppActiveListener, isNativePlatform } from '../native/platform';
 import { DEFAULT_SYSTEM_WALLPAPER_STATUS, wallpaperBridge } from '../native/wallpaperBridge';
@@ -240,7 +240,7 @@ export function WallpaperLibraryProvider({
       setMediaBlobs((prev) => prev.filter((item) => item.id !== id));
       mutateSettings((prev) => {
         const fsPatch: Partial<AppSettings['focusScreen']> = {};
-        if (prev.focusScreen.sceneId === id) fsPatch.sceneId = 'study-snow';
+        if (prev.focusScreen.sceneId === id) fsPatch.sceneId = FOLLOW_GLOBAL_SCENE_ID;
         if (prev.focusScreen.ambientSound === id) fsPatch.ambientSound = 'none';
         const wpReset = prev.wallpaper?.source === 'local' && prev.wallpaper.selectedId === id;
         if (Object.keys(fsPatch).length === 0 && !wpReset) return prev;

@@ -26,6 +26,7 @@ import type {
   InstalledMusicApp,
   LocalMusicPlaybackState,
   MusicFolderBinding,
+  MusicLyricsState,
   MusicPlayMode,
   MusicSourceMode,
   MusicTrackItem,
@@ -35,6 +36,7 @@ import type {
 import { useThemeSettings } from './ThemeSettingsContext';
 import { useToastActions } from './UiNavContext';
 import { useWallpaperLibrary } from './WallpaperLibraryContext';
+import { useMusicLyrics } from './useMusicLyrics';
 import { useMusicPlayerActions } from './useMusicPlayerActions';
 import { useWebLocalAudioPlayer } from './useWebLocalAudioPlayer';
 
@@ -65,10 +67,20 @@ export interface MusicPlayerContextValue extends MusicActions {
   activeTitle: string;
   activeArtist: string;
   activeCoverUrl: string;
+  onlineLyricsEnabled: boolean;
+  showLyrics: boolean;
+  lyrics: MusicLyricsState;
   setSourceMode: (mode: MusicSourceMode) => void;
   setWindowMode: (mode: MusicWindowMode) => void;
   setWindowPos: (pos: MusicWindowPosition | null) => void;
   setPreferredExternalApp: (packageName: string, appName: string) => void;
+  setOnlineLyricsEnabled: (enabled: boolean) => void;
+  setShowLyrics: (show: boolean) => void;
+  ensureWebMusicLoaded: () => void;
+  importLyricsForLocalTrack: (webFile?: File) => Promise<void>;
+  retryOnlineLyrics: () => void;
+  adjustLyricOffset: (deltaMs: number) => void;
+  togglePreferStatusBar: () => void;
 }
 
 const MusicPlayerContext = createContext<MusicPlayerContextValue | null>(null);
@@ -190,11 +202,9 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     };
   }, [nativeSupported]);
 
-  useEffect(() => {
-    if (!nativeSupported && musicCfg.windowMode !== 'hidden') {
-      void ensureAllWebMediaLoaded();
-    }
-  }, [ensureAllWebMediaLoaded, musicCfg.windowMode, nativeSupported]);
+  const ensureWebMusicLoaded = useCallback(() => {
+    if (!nativeSupported) void ensureAllWebMediaLoaded();
+  }, [ensureAllWebMediaLoaded, nativeSupported]);
 
   const localTracks = nativeSupported ? nativeTracks : webPlayer.tracks;
   const localState = nativeSupported ? nativeState : webPlayer.state;
@@ -226,7 +236,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     };
     compute();
     if (!playing) return;
-    const id = window.setInterval(compute, 500);
+    const id = window.setInterval(compute, 250);
     return () => window.clearInterval(id);
   }, [
     activeExternalSession,
@@ -280,6 +290,17 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
     [patchMusicSettings],
   );
 
+  const onlineLyricsEnabled = musicCfg.onlineLyricsEnabled !== false;
+  const showLyrics = musicCfg.showLyrics !== false;
+  const lyricsCtrl = useMusicLyrics({
+    nativeSupported,
+    sourceMode: musicCfg.sourceMode,
+    currentLocalTrack,
+    activeExternalSession,
+    onlineLyricsEnabled,
+    pushToast,
+  });
+
   const activeTitle = showingExt
     ? activeExternalSession.title || activeExternalSession.appName
     : currentLocalTrack?.title || '';
@@ -311,10 +332,20 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       activeTitle,
       activeArtist,
       activeCoverUrl,
+      onlineLyricsEnabled,
+      showLyrics,
+      lyrics: lyricsCtrl.lyrics,
       setSourceMode: (sourceMode) => patchMusicSettings({ sourceMode }),
       setWindowMode: (windowMode) => patchMusicSettings({ windowMode }),
       setWindowPos: (windowPos) => patchMusicSettings({ windowPos }),
       setPreferredExternalApp,
+      setOnlineLyricsEnabled: (enabled) => patchMusicSettings({ onlineLyricsEnabled: enabled }),
+      setShowLyrics: (show) => patchMusicSettings({ showLyrics: show }),
+      ensureWebMusicLoaded,
+      importLyricsForLocalTrack: lyricsCtrl.importLyricsForLocalTrack,
+      retryOnlineLyrics: lyricsCtrl.retryOnlineLyrics,
+      adjustLyricOffset: lyricsCtrl.adjustLyricOffset,
+      togglePreferStatusBar: lyricsCtrl.togglePreferStatusBar,
       ...actions,
     }),
     [
@@ -324,6 +355,7 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       activeExternalSession,
       activeTitle,
       currentLocalTrack,
+      ensureWebMusicLoaded,
       externalStatus,
       installedMusicApps,
       isAnyMusicPlaying,
@@ -331,14 +363,21 @@ export function MusicPlayerProvider({ children }: { children: ReactNode }) {
       localLoading,
       localState,
       localTracks,
+      lyricsCtrl.adjustLyricOffset,
+      lyricsCtrl.importLyricsForLocalTrack,
+      lyricsCtrl.lyrics,
+      lyricsCtrl.retryOnlineLyrics,
+      lyricsCtrl.togglePreferStatusBar,
       musicCfg.sourceMode,
       musicCfg.windowMode,
       musicCfg.windowPos,
       nativeSupported,
+      onlineLyricsEnabled,
       patchMusicSettings,
       preferredExternalAppName,
       preferredExternalPackage,
       setPreferredExternalApp,
+      showLyrics,
       wakeState,
     ],
   );

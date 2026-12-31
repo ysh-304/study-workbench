@@ -27,8 +27,15 @@ public class MusicPlayerPlugin extends Plugin {
     private MusicLibraryManager libraryManager;
     private ExternalMediaSessionBridge externalBridge;
     private ExternalMusicWakeController wakeController;
+    private OnlineLyricsFetcher onlineLyricsFetcher;
+    private volatile String pendingLyricTrackId = "";
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "swb-music-io");
+        t.setDaemon(true);
+        return t;
+    });
+    private final ExecutorService lyricsExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "swb-music-lyrics");
         t.setDaemon(true);
         return t;
     });
@@ -41,6 +48,7 @@ public class MusicPlayerPlugin extends Plugin {
 
     private synchronized void ensureComponents() {
         if (libraryManager == null) libraryManager = new MusicLibraryManager(getContext());
+        if (onlineLyricsFetcher == null) onlineLyricsFetcher = new OnlineLyricsFetcher(getContext());
         if (externalBridge == null) {
             externalBridge = new ExternalMediaSessionBridge(getContext(), status -> notifyListeners("externalStateChanged", status));
             externalBridge.startListening();
@@ -48,6 +56,7 @@ public class MusicPlayerPlugin extends Plugin {
         if (wakeController == null) {
             wakeController = new ExternalMusicWakeController(getContext(), externalBridge);
         }
+        ExternalLyricCapture.setListener(snap -> notifyListeners("externalLyricChanged", snap));
         MusicPlaybackService.setListener(state -> notifyListeners("localStateChanged", state));
     }
 
@@ -304,6 +313,7 @@ public class MusicPlayerPlugin extends Plugin {
     public void wakeAndPlayExternal(PluginCall call) {
         ensureComponents();
         String pkg = call.getString("packageName", "");
+        ExternalLyricCapture.setPreferredPackage(pkg);
         boolean allowCold = Boolean.TRUE.equals(call.getBoolean("allowColdLaunchFallback", true));
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> wakeController.wakeAndPlay(pkg, allowCold, (phase, message, targetPkg) -> {
             JSObject ev = new JSObject();
@@ -315,8 +325,86 @@ public class MusicPlayerPlugin extends Plugin {
         call.resolve(externalBridge.getStatusSnapshot());
     }
 
+    @PluginMethod
+    public void getTrackLyrics(PluginCall call) {
+        String trackId = call.getString("trackId", "");
+        ensureComponents();
+        lyricsExecutor.execute(() -> {
+            try {
+                call.resolve(libraryManager.getTrackLyrics(trackId));
+            } catch (Throwable t) {
+                JSObject ret = new JSObject();
+                ret.put("found", false);
+                ret.put("source", "none");
+                ret.put("rawLyrics", "");
+                call.resolve(ret);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void importLyricsForTrack(PluginCall call) {
+        ensureComponents();
+        pendingLyricTrackId = call.getString("trackId", "");
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(call, intent, "handleImportLyricsResult");
+        } catch (Throwable t) {
+            call.reject("无法打开歌词文件选择器");
+        }
+    }
+
+    @ActivityCallback
+    private void handleImportLyricsResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        String trackId = pendingLyricTrackId;
+        pendingLyricTrackId = "";
+        if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            JSObject ret = new JSObject();
+            ret.put("cancelled", true);
+            call.resolve(ret);
+            return;
+        }
+        Uri uri = result.getData().getData();
+        runAsync(call, "导入歌词失败", () -> libraryManager.importLyricsForTrack(trackId, uri));
+    }
+
+    @PluginMethod
+    public void getExternalLiveLyric(PluginCall call) {
+        ensureComponents();
+        call.resolve(ExternalLyricCapture.getSnapshot());
+    }
+
+    @PluginMethod
+    public void fetchOnlineLyrics(PluginCall call) {
+        ensureComponents();
+        String title = call.getString("title", "");
+        String artist = call.getString("artist", "");
+        Object rawDur = call.getData().opt("durationMs");
+        long durationMs = rawDur instanceof Number ? ((Number) rawDur).longValue() : 0L;
+        boolean allowNetwork = Boolean.TRUE.equals(call.getBoolean("allowNetwork", true));
+        boolean forceRefresh = Boolean.TRUE.equals(call.getBoolean("forceRefresh", false));
+        lyricsExecutor.execute(() -> {
+            try {
+                call.resolve(onlineLyricsFetcher.fetchLyrics(title, artist, durationMs, allowNetwork, forceRefresh));
+            } catch (Throwable t) {
+                JSObject ret = new JSObject();
+                ret.put("found", false);
+                ret.put("source", "none");
+                ret.put("syncedLyrics", "");
+                ret.put("plainLyrics", "");
+                ret.put("fromCache", false);
+                call.resolve(ret);
+            }
+        });
+    }
+
     @Override
     protected void handleOnDestroy() {
+        ExternalLyricCapture.setListener(null);
         MusicPlaybackService.setListener(null);
         if (wakeController != null) {
             wakeController.release();
@@ -326,6 +414,7 @@ public class MusicPlayerPlugin extends Plugin {
             externalBridge.release();
             externalBridge = null;
         }
+        lyricsExecutor.shutdownNow();
         ioExecutor.shutdownNow();
         super.handleOnDestroy();
     }

@@ -276,6 +276,24 @@ final class ExternalMediaSessionBridge {
             }
         }
 
+        // 同步活跃音乐包名与当前曲目签名给状态栏歌词白名单捕获器
+        java.util.Set<String> activePkgs = new java.util.HashSet<>();
+        ExternalSessionInfo current = null;
+        for (ExternalSessionInfo info : list) {
+            activePkgs.add(info.packageName);
+            if (info.packageName.equals(selectedPackage)) current = info;
+        }
+        if (current == null && !list.isEmpty()) current = list.get(0);
+        String sig = current != null ? (current.packageName + "|" + current.title + "|" + current.artist) : "";
+        ExternalLyricCapture.updateActiveSessionContext(
+            activePkgs,
+            selectedPackage,
+            sig,
+            current != null ? current.title : "",
+            current != null ? current.artist : "",
+            current != null ? current.appName : ""
+        );
+
         JSObject ret = new JSObject();
         ret.put("supported", true);
         ret.put("permissionGranted", granted);
@@ -357,6 +375,7 @@ final class ExternalMediaSessionBridge {
         }
         activeControllers.clear();
         controllerCallbacks.clear();
+        ExternalLyricCapture.clear();
     }
 
     private List<ExternalSessionInfo> buildSessionInfos() {

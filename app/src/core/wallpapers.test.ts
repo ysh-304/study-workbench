@@ -192,16 +192,7 @@ describe('wallpaper core helpers', () => {
         folderWallpapers: [],
         nativePassthroughSupported: true,
       }),
-    ).toEqual({
-      kind: 'video',
-      url: nativeVideo.mediaUrl,
-      thumbUrl: nativeVideo.thumbUrl,
-      dim: 0.12,
-      title: nativeVideo.title,
-      origin: 'native',
-      assetId: nativeVideo.id,
-      optimized: true,
-    });
+    ).toEqual({ kind: 'none' });
 
     expect(
       describeGlobalWallpaper(
@@ -232,7 +223,20 @@ describe('wallpaper core helpers', () => {
       folderWallpapers: [],
       nativePassthroughSupported: true,
     });
-    expect(overrideRes.kind).toBe('study-scene');
+    expect(overrideRes).toEqual({ kind: 'system-live', dim: 0.4, previewFallback: false });
+
+    expect(
+      resolveActiveBackdrop({
+        isStudySurface: true,
+        focusSceneId: 'study-snow',
+        focusOverlayDim: 0.16,
+        globalWallpaper: DEFAULT_WALLPAPER_SETTINGS,
+        mediaBlobs: [],
+        mediaUrlMap: new Map(),
+        folderWallpapers: [],
+        nativePassthroughSupported: true,
+      }),
+    ).toEqual({ kind: 'none' });
 
     expect(
       resolveActiveBackdrop({
@@ -264,7 +268,7 @@ describe('wallpaper core helpers', () => {
     expect(r1.changed).toBe(true);
     expect(r1.nextSettings.wallpaper.source).toBe('none');
     expect(r1.nextSettings.wallpaper.selectedId).toBe('');
-    expect(r1.nextSettings.focusScreen.sceneId).toBe('study-snow');
+    expect(r1.nextSettings.focusScreen.sceneId).toBe(FOLLOW_GLOBAL_SCENE_ID);
     expect(r1.nextSettings.dailyGoalMin).toBe(120);
 
     const localBase = {

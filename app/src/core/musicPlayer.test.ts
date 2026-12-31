@@ -19,6 +19,8 @@ describe('musicPlayer core helpers', () => {
       windowPos: null,
       preferredExternalPackage: '',
       preferredExternalAppName: '',
+      onlineLyricsEnabled: true,
+      showLyrics: true,
     });
     expect(
       normalizeMusicPlayerSettings({
@@ -29,6 +31,8 @@ describe('musicPlayer core helpers', () => {
         windowPos: { x: 40.4, y: 120.7 },
         preferredExternalPackage: ' com.netease.cloudmusic ',
         preferredExternalAppName: ' 网易云音乐 ',
+        onlineLyricsEnabled: false,
+        showLyrics: false,
       }),
     ).toEqual({
       windowMode: 'expanded',
@@ -38,6 +42,8 @@ describe('musicPlayer core helpers', () => {
       windowPos: { x: 40, y: 121 },
       preferredExternalPackage: 'com.netease.cloudmusic',
       preferredExternalAppName: '网易云音乐',
+      onlineLyricsEnabled: false,
+      showLyrics: false,
     });
   });
 

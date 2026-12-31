@@ -19,7 +19,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -38,6 +40,7 @@ final class MusicLibraryManager {
 
     private final Context appContext;
     private final File musicDir;
+    private final File lyricsDir;
     private final File indexFile;
     private final MusicMetadataStore metaStore;
     private List<MusicTrack> lastTracks = new ArrayList<>();
@@ -46,6 +49,7 @@ final class MusicLibraryManager {
         this.appContext = context.getApplicationContext();
         this.musicDir = new File(appContext.getFilesDir(), "music");
         File coverDir = new File(appContext.getFilesDir(), "music_covers");
+        this.lyricsDir = new File(appContext.getFilesDir(), "music_lyrics");
         this.indexFile = new File(musicDir, "index.json");
         ensureDirs(coverDir);
         this.metaStore = new MusicMetadataStore(appContext, musicDir, coverDir);
@@ -54,6 +58,7 @@ final class MusicLibraryManager {
     private void ensureDirs(File coverDir) {
         if (!musicDir.exists()) musicDir.mkdirs();
         if (!coverDir.exists()) coverDir.mkdirs();
+        if (!lyricsDir.exists()) lyricsDir.mkdirs();
     }
 
     private SharedPreferences prefs() {
@@ -153,8 +158,64 @@ final class MusicLibraryManager {
                 if (f != null && f.exists() && musicDir.equals(f.getParentFile())) f.delete();
             } catch (Throwable ignored) {}
             metaStore.deleteCover(removed.coverFileName);
+            deleteLyricsFiles(removed.id);
         }
         return scanAndBuildPayload(loadBindings());
+    }
+
+    JSObject getTrackLyrics(String trackId) {
+        MusicTrack target = null;
+        synchronized (this) {
+            for (MusicTrack t : lastTracks) {
+                if (t.id.equals(trackId)) { target = t; break; }
+            }
+        }
+        AudioEmbeddedLyricsReader.ResolvedLyrics res =
+            AudioEmbeddedLyricsReader.resolveLocalTrackLyrics(appContext, target, lyricsDir);
+        JSObject ret = new JSObject();
+        ret.put("found", res.found);
+        ret.put("source", res.source);
+        ret.put("rawLyrics", res.rawLyrics);
+        return ret;
+    }
+
+    JSObject importLyricsForTrack(String trackId, Uri lrcUri) throws Exception {
+        if (trackId == null || trackId.trim().isEmpty()) throw new IllegalArgumentException("未选中曲目");
+        ensureDirs(metaStore.coverDir);
+        MetaProbe meta = queryOpenableMeta(lrcUri);
+        String ext = MusicTrackModel.extensionOf(meta.displayName);
+        if (!ext.isEmpty() && !"lrc".equals(ext) && !"txt".equals(ext)) {
+            throw new IllegalArgumentException("仅支持导入 .lrc 或 .txt 歌词文件");
+        }
+        String text;
+        try (InputStream in = appContext.getContentResolver().openInputStream(lrcUri)) {
+            if (in == null) throw new IllegalStateException("无法打开所选歌词文件");
+            text = AudioEmbeddedLyricsReader.decodeLyricsBytes(
+                AudioEmbeddedLyricsReader.readBoundedBytes(in, AudioEmbeddedLyricsReader.MAX_LYRICS_BYTES)
+            );
+        }
+        if (text.isEmpty()) throw new IllegalStateException("歌词文件内容为空");
+        File out = new File(lyricsDir, safeTrackFileId(trackId) + ".lrc");
+        MusicMetadataStore.writeAtomic(out, text);
+        JSObject ret = new JSObject();
+        ret.put("cancelled", false);
+        ret.put("found", true);
+        ret.put("source", "local-lrc");
+        ret.put("rawLyrics", text);
+        return ret;
+    }
+
+    private void deleteLyricsFiles(String trackId) {
+        if (trackId == null || trackId.isEmpty()) return;
+        String safeId = safeTrackFileId(trackId);
+        File manual = new File(lyricsDir, safeId + ".lrc");
+        if (manual.exists()) manual.delete();
+        File emb = new File(lyricsDir, "emb_" + safeId + ".lrc");
+        if (emb.exists()) emb.delete();
+    }
+
+    private static String safeTrackFileId(String id) {
+        return id.replaceAll("[^a-zA-Z0-9_\\-]", "_");
     }
 
     private JSObject scanAndBuildPayload(List<MusicFolderBinding> bindings) {
@@ -210,23 +271,49 @@ final class MusicLibraryManager {
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_SIZE
         };
+        List<String[]> audioRows = new ArrayList<>();
+        List<long[]> audioSizes = new ArrayList<>();
+        List<String> subDirIds = new ArrayList<>();
+        Map<String, String> lrcUriByStem = new HashMap<>();
         try (Cursor c = appContext.getContentResolver().query(childrenUri, proj, null, null, null)) {
             if (c == null) return;
-            while (c.moveToNext() && out.size() < limit) {
+            while (c.moveToNext()) {
                 String docId = c.getString(0);
                 String name = c.getString(1);
                 String mime = c.getString(2);
                 long size = c.isNull(3) ? 0L : c.getLong(3);
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    scanTreeRecursive(treeUri, docId, folderId, depth + 1, limit, metaCache, out);
+                    subDirIds.add(docId);
                     continue;
                 }
-                if (!MusicTrackModel.isSupportedAudioFile(name, mime)) continue;
-                Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
-                String id = "mf_" + MusicTrackModel.stableHash(folderId + "|" + docId, 12);
-                out.add(metaStore.extractTrackMeta(id, docUri, name, "folder", folderId, size, metaCache));
+                if ("lrc".equals(MusicTrackModel.extensionOf(name))) {
+                    String stem = MusicTrackModel.stripAudioExtension(name).toLowerCase(Locale.ROOT);
+                    if (!stem.isEmpty()) {
+                        lrcUriByStem.put(stem, DocumentsContract.buildDocumentUriUsingTree(treeUri, docId).toString());
+                    }
+                    continue;
+                }
+                if (MusicTrackModel.isSupportedAudioFile(name, mime)) {
+                    audioRows.add(new String[]{docId, name});
+                    audioSizes.add(new long[]{size});
+                }
             }
         } catch (Throwable ignored) {}
+
+        for (int i = 0; i < audioRows.size() && out.size() < limit; i++) {
+            String docId = audioRows.get(i)[0];
+            String name = audioRows.get(i)[1];
+            long size = audioSizes.get(i)[0];
+            String stem = MusicTrackModel.stripAudioExtension(name).toLowerCase(Locale.ROOT);
+            String lrcUri = lrcUriByStem.get(stem);
+            Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+            String id = "mf_" + MusicTrackModel.stableHash(folderId + "|" + docId, 12);
+            out.add(metaStore.extractTrackMeta(id, docUri, name, "folder", folderId, size, lrcUri, metaCache));
+        }
+        for (String subId : subDirIds) {
+            if (out.size() >= limit) break;
+            scanTreeRecursive(treeUri, subId, folderId, depth + 1, limit, metaCache, out);
+        }
     }
 
     private String resolveFolderName(Uri treeUri) {

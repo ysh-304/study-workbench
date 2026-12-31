@@ -73,11 +73,20 @@ public final class MusicTrackModel {
         public final String coverDataUrl;
         public final String coverFileName;
         public final long sizeBytes;
+        public final String lrcUri;
 
         public MusicTrack(
             String id, String title, String artist, String album, long durationMs,
             String uri, String source, String folderId, String coverDataUrl,
             String coverFileName, long sizeBytes
+        ) {
+            this(id, title, artist, album, durationMs, uri, source, folderId, coverDataUrl, coverFileName, sizeBytes, "");
+        }
+
+        public MusicTrack(
+            String id, String title, String artist, String album, long durationMs,
+            String uri, String source, String folderId, String coverDataUrl,
+            String coverFileName, long sizeBytes, String lrcUri
         ) {
             this.id = safe(id);
             this.title = safe(title);
@@ -90,6 +99,7 @@ public final class MusicTrackModel {
             this.coverDataUrl = safe(coverDataUrl);
             this.coverFileName = safe(coverFileName);
             this.sizeBytes = Math.max(0L, sizeBytes);
+            this.lrcUri = safe(lrcUri);
         }
 
         public JSObject toJSObject() {
@@ -104,6 +114,7 @@ public final class MusicTrackModel {
             o.put("folderId", folderId);
             o.put("coverDataUrl", coverDataUrl);
             o.put("sizeBytes", sizeBytes);
+            o.put("hasLrc", !lrcUri.isEmpty());
             return o;
         }
 
@@ -120,6 +131,7 @@ public final class MusicTrackModel {
                 o.put("folderId", folderId);
                 o.put("coverFileName", coverFileName);
                 o.put("sizeBytes", sizeBytes);
+                o.put("lrcUri", lrcUri);
             } catch (Throwable ignored) {}
             return o;
         }
@@ -140,7 +152,8 @@ public final class MusicTrackModel {
                 o.optString("folderId", ""),
                 coverDataUrl != null ? coverDataUrl : "",
                 o.optString("coverFileName", ""),
-                o.optLong("sizeBytes", 0L)
+                o.optLong("sizeBytes", 0L),
+                o.optString("lrcUri", "")
             );
         }
     }

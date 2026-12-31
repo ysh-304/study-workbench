@@ -15,6 +15,8 @@ export const DEFAULT_MUSIC_PLAYER_SETTINGS: MusicPlayerSettings = {
   windowPos: null,
   preferredExternalPackage: '',
   preferredExternalAppName: '',
+  onlineLyricsEnabled: true,
+  showLyrics: true,
 };
 
 export function normalizeMusicPlayerSettings(
@@ -48,6 +50,9 @@ export function normalizeMusicPlayerSettings(
     typeof raw.preferredExternalPackage === 'string' ? raw.preferredExternalPackage.trim() : '';
   const preferredExternalAppName =
     typeof raw.preferredExternalAppName === 'string' ? raw.preferredExternalAppName.trim() : '';
+  const onlineLyricsEnabled =
+    typeof raw.onlineLyricsEnabled === 'boolean' ? raw.onlineLyricsEnabled : true;
+  const showLyrics = typeof raw.showLyrics === 'boolean' ? raw.showLyrics : true;
 
   return {
     windowMode,
@@ -57,6 +62,8 @@ export function normalizeMusicPlayerSettings(
     windowPos,
     preferredExternalPackage,
     preferredExternalAppName,
+    onlineLyricsEnabled,
+    showLyrics,
   };
 }
 

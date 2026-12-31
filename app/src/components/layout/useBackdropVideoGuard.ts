@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { probeMediaStreamRange, recordLastVideoProbe } from '../../core/mediaProbe';
-import { FOLLOW_GLOBAL_SCENE_ID } from '../../core/scenes';
 import {
   VIDEO_STALL_EXTENDED_TIMEOUT_MS,
   VIDEO_STALL_TIMEOUT_MS,
@@ -10,7 +9,7 @@ import {
   type PreProbeStatus,
 } from '../../core/videoBackdropGuard';
 import type { ActiveBackdropState } from '../../core/wallpapers';
-import { useThemeSettings, useToastActions, useWallpaperLibrary } from '../../context/WorkbenchContext';
+import { useToastActions, useWallpaperLibrary } from '../../context/WorkbenchContext';
 import {
   isNativeWallpaperSupported,
   wallpaperBridge,
@@ -41,12 +40,9 @@ interface UseBackdropVideoGuardOptions {
  */
 export function useBackdropVideoGuard({
   backdrop,
-  isStudySurface,
   appVisible,
-  focusSceneId,
   videoRef,
 }: UseBackdropVideoGuardOptions) {
-  const { updateFocusScreen } = useThemeSettings();
   const { selectGlobalWallpaper, transcodeFolderWallpaper, retranscodeNativeWallpaper } =
     useWallpaperLibrary();
   const { pushToast } = useToastActions();
@@ -318,20 +314,9 @@ export function useBackdropVideoGuard({
   };
 
   const handleRestoreSolid = () => {
-    const target = videoError;
     setVideoError(null);
-    if (
-      target &&
-      isStudySurface &&
-      focusSceneId !== FOLLOW_GLOBAL_SCENE_ID &&
-      focusSceneId === target.assetId
-    ) {
-      void updateFocusScreen({ sceneId: 'study-snow' });
-      pushToast('已恢复自习室默认内置场景', 'info');
-    } else {
-      void selectGlobalWallpaper('none', '');
-      pushToast('已恢复纯色壁纸', 'info');
-    }
+    void selectGlobalWallpaper('none', '');
+    pushToast('已恢复纯色壁纸', 'info');
   };
 
   const handleKeepWaiting = () => {

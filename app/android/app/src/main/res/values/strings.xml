@@ -6,6 +6,6 @@
     <string name="custom_url_scheme">com.studyworkbench.app</string>
     <string name="accessibility_focus_guard_label">学习工作台 · 极速窗口守护</string>
     <string name="accessibility_focus_guard_desc">仅在专注锁机期间读取前台应用包名以实现退出白名单即刻复锁，绝不读取任何屏幕文字与隐私内容。</string>
-    <string name="music_session_listener_label">学习工作台 · 外部音乐会话同步</string>
+    <string name="music_session_listener_label">学习工作台 · 外部音乐同步与歌词</string>
     <string name="music_playback_channel_name">自习室后台音乐播放</string>
 </resources>

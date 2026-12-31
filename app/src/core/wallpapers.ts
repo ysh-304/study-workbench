@@ -7,7 +7,7 @@ import type {
   NativeWallpaperItem,
   WallpaperCatalogTab,
 } from '../types/models';
-import { FOLLOW_GLOBAL_SCENE_ID, getSceneById, type StudySceneDescriptor } from './scenes';
+import { FOLLOW_GLOBAL_SCENE_ID, type StudySceneDescriptor } from './scenes';
 
 export { FOLLOW_GLOBAL_SCENE_ID };
 
@@ -303,9 +303,6 @@ export interface ResolveActiveBackdropInput {
 
 export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): ActiveBackdropState {
   const {
-    isStudySurface,
-    focusSceneId,
-    focusOverlayDim,
     globalWallpaper,
     nativeWallpapers = [],
     mediaBlobs,
@@ -314,69 +311,7 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
     nativePassthroughSupported,
   } = input;
 
-  if (isStudySurface && focusSceneId !== FOLLOW_GLOBAL_SCENE_ID) {
-    if (focusSceneId.startsWith('nw_')) {
-      const nativeItem = nativeWallpapers.find((m) => m.id === focusSceneId);
-      if (nativeItem && nativeItem.mediaUrl) {
-        if (nativeItem.mediaKind === 'video') {
-          return {
-            kind: 'video',
-            url: nativeItem.mediaUrl,
-            thumbUrl: nativeItem.thumbUrl ?? null,
-            dim: focusOverlayDim,
-            title: nativeItem.title,
-            origin: 'native',
-            assetId: nativeItem.id,
-            optimized: nativeItem.optimized,
-          };
-        }
-        return {
-          kind: 'image',
-          url: nativeItem.mediaUrl,
-          dim: focusOverlayDim,
-          title: nativeItem.title,
-          origin: 'native',
-          assetId: nativeItem.id,
-        };
-      }
-    }
-    if (focusSceneId.startsWith('custom:')) {
-      const blob = mediaBlobs.find((m) => m.id === focusSceneId);
-      const url = blob ? mediaUrlMap.get(blob.id) : undefined;
-      if (blob && url) {
-        if (blob.kind === 'wallpaper-video') {
-          return {
-            kind: 'video',
-            url,
-            thumbUrl: blob.thumbDataUrl ?? null,
-            dim: focusOverlayDim,
-            title: blob.name,
-            origin: 'local-blob',
-            assetId: blob.id,
-            optimized: false,
-          };
-        }
-        return {
-          kind: 'image',
-          url,
-          dim: focusOverlayDim,
-          title: blob.name,
-          origin: 'local-blob',
-          assetId: blob.id,
-        };
-      }
-    }
-    return {
-      kind: 'study-scene',
-      scene: getSceneById(focusSceneId),
-      dim: focusOverlayDim,
-    };
-  }
-
-  const fallbackForStudy = (): ActiveBackdropState =>
-    isStudySurface
-      ? { kind: 'study-scene', scene: getSceneById('study-snow'), dim: focusOverlayDim }
-      : { kind: 'none' };
+  const fallbackNone: ActiveBackdropState = { kind: 'none' };
 
   switch (globalWallpaper.source) {
     case 'system-live':
@@ -439,7 +374,7 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
           assetId: blob.id,
         };
       }
-      return fallbackForStudy();
+      return fallbackNone;
     }
     case 'folder': {
       const entry = folderWallpapers.find((item) => item.id === globalWallpaper.selectedId);
@@ -465,11 +400,11 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
           assetId: entry.id,
         };
       }
-      return fallbackForStudy();
+      return fallbackNone;
     }
     case 'none':
     default:
-      return fallbackForStudy();
+      return fallbackNone;
   }
 }
 
@@ -510,7 +445,7 @@ export function applyTranscodeCrashRecovery(
         ? { ...settings.wallpaper, source: 'none', selectedId: '' }
         : settings.wallpaper,
       focusScreen: sceneHit
-        ? { ...settings.focusScreen, sceneId: 'study-snow' }
+        ? { ...settings.focusScreen, sceneId: FOLLOW_GLOBAL_SCENE_ID }
         : settings.focusScreen,
       updatedAt: Date.now(),
     },

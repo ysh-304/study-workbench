@@ -1,6 +1,10 @@
 import { useCallback, type Dispatch, type SetStateAction } from 'react';
 import { resolveEffectiveTheme } from '../core/themes';
-import { DEFAULT_WALLPAPER_SETTINGS, normalizeWallpaperSettings } from '../core/wallpapers';
+import {
+  DEFAULT_WALLPAPER_SETTINGS,
+  FOLLOW_GLOBAL_SCENE_ID,
+  normalizeWallpaperSettings,
+} from '../core/wallpapers';
 import { isNativePlatform } from '../native/platform';
 import { isNativeWallpaperSupported, wallpaperBridge } from '../native/wallpaperBridge';
 import type {
@@ -120,7 +124,7 @@ export function useNativeWallpaperOps({
         setNativeStorageBytes(res.storageBytes);
         mutateSettings((prev) => {
           const fsPatch: Partial<AppSettings['focusScreen']> = {};
-          if (prev.focusScreen.sceneId === id) fsPatch.sceneId = 'study-snow';
+          if (prev.focusScreen.sceneId === id) fsPatch.sceneId = FOLLOW_GLOBAL_SCENE_ID;
           const wpReset = prev.wallpaper?.source === 'local' && prev.wallpaper.selectedId === id;
           if (Object.keys(fsPatch).length === 0 && !wpReset) return prev;
           return {
