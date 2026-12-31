@@ -5,6 +5,7 @@ export interface WallpaperTileCardProps {
   title: string;
   subtitle?: string;
   badge?: string;
+  optimized?: boolean;
   tone?: 'dark' | 'light';
   selected: boolean;
   previewCss?: string;
@@ -22,6 +23,7 @@ export function WallpaperTileCard({
   title,
   subtitle,
   badge,
+  optimized = false,
   tone = 'dark',
   selected,
   previewCss,
@@ -102,20 +104,25 @@ export function WallpaperTileCard({
         )}
 
         <div className="relative z-10 flex w-full items-center justify-between gap-1 p-2.5 pb-0">
-          {badge ? (
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-sm ${
-                isLightCss
-                  ? 'bg-slate-900/12 text-slate-900'
-                  : 'bg-black/45 text-white'
-              }`}
-            >
-              {isVideo && <Video className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />}
-              <span className="truncate">{badge}</span>
-            </span>
-          ) : (
-            <span />
-          )}
+          <div className="flex min-w-0 items-center gap-1">
+            {badge && (
+              <span
+                className={`inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-semibold backdrop-blur-sm ${
+                  isLightCss
+                    ? 'bg-slate-900/12 text-slate-900'
+                    : 'bg-black/45 text-white'
+                }`}
+              >
+                {isVideo && <Video className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />}
+                <span className="truncate">{badge}</span>
+              </span>
+            )}
+            {optimized && isVideo && (
+              <span className="shrink-0 rounded-full bg-emerald-500/85 px-1.5 py-0.5 text-[9px] font-bold text-white backdrop-blur-sm">
+                已优化
+              </span>
+            )}
+          </div>
 
           {selected && (
             <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-accent text-white shadow">

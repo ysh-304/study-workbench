@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { SUBJECT_COLOR_PRESETS, SUBJECT_ICON_OPTIONS } from '../../db/defaults';
-import { useWorkbench } from '../../context/WorkbenchContext';
+import { useStudyData, useToastActions } from '../../context/WorkbenchContext';
 import type { Subject } from '../../types/models';
 import { ModalDialog } from '../../components/common/ModalDialog';
 import { SubjectIcon } from '../../components/common/SubjectBadge';
@@ -12,7 +12,8 @@ interface SubjectManagerModalProps {
 }
 
 export function SubjectManagerModal({ open, onClose }: SubjectManagerModalProps) {
-  const { subjects, tasks, sessions, saveSubject, deleteSubject, pushToast } = useWorkbench();
+  const { subjects, tasks, sessions, saveSubject, deleteSubject } = useStudyData();
+  const { pushToast } = useToastActions();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [color, setColor] = useState(SUBJECT_COLOR_PRESETS[0]);

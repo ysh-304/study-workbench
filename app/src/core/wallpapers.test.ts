@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { FolderWallpaperItem, MediaBlobRecord } from '../types/models';
+import type { FolderWallpaperItem, MediaBlobRecord, NativeWallpaperItem } from '../types/models';
 import {
   BUILTIN_THEME_WALLPAPERS,
   DEFAULT_WALLPAPER_SETTINGS,
   FOLLOW_GLOBAL_SCENE_ID,
   describeGlobalWallpaper,
+  describeVideoMediaError,
   filterWallpaperItems,
   getOriginBadgeLabel,
   guessMimeType,
@@ -136,7 +137,85 @@ describe('wallpaper core helpers', () => {
       dim: 0.35,
       title: '你的名字',
       origin: 'folder',
+      assetId: folderVideo.id,
+      optimized: false,
     });
+
+    const nativeVideo: NativeWallpaperItem = {
+      id: 'nw_0123456789abcdef',
+      title: '原生转码视频',
+      mediaKind: 'video',
+      originTag: 'mpkg-video',
+      mimeType: 'video/mp4',
+      mediaUrl: 'http://127.0.0.1:12345/media/nw_0123456789abcdef?token=tok',
+      thumbUrl: 'http://127.0.0.1:12345/thumb/nw_0123456789abcdef?token=tok',
+      sizeBytes: 4096,
+      optimized: true,
+      createdAt: 100,
+    };
+
+    expect(
+      resolveActiveBackdrop({
+        isStudySurface: false,
+        focusSceneId: 'study-snow',
+        focusOverlayDim: 0.16,
+        globalWallpaper: { ...DEFAULT_WALLPAPER_SETTINGS, source: 'local', selectedId: nativeVideo.id, backdropDim: 0.25 },
+        nativeWallpapers: [nativeVideo],
+        mediaBlobs: [],
+        mediaUrlMap: new Map(),
+        folderWallpapers: [],
+        nativePassthroughSupported: true,
+      }),
+    ).toEqual({
+      kind: 'video',
+      url: nativeVideo.mediaUrl,
+      dim: 0.25,
+      title: nativeVideo.title,
+      origin: 'native',
+      assetId: nativeVideo.id,
+      optimized: true,
+    });
+
+    expect(
+      resolveActiveBackdrop({
+        isStudySurface: true,
+        focusSceneId: nativeVideo.id,
+        focusOverlayDim: 0.12,
+        globalWallpaper: DEFAULT_WALLPAPER_SETTINGS,
+        nativeWallpapers: [nativeVideo],
+        mediaBlobs: [],
+        mediaUrlMap: new Map(),
+        folderWallpapers: [],
+        nativePassthroughSupported: true,
+      }),
+    ).toEqual({
+      kind: 'video',
+      url: nativeVideo.mediaUrl,
+      dim: 0.12,
+      title: nativeVideo.title,
+      origin: 'native',
+      assetId: nativeVideo.id,
+      optimized: true,
+    });
+
+    expect(
+      describeGlobalWallpaper(
+        { ...DEFAULT_WALLPAPER_SETTINGS, source: 'local', selectedId: nativeVideo.id },
+        [],
+        [],
+        [nativeVideo],
+      ),
+    ).toBe('本地 · 原生转码视频');
+
+    // 视频错误码精准诊断与自动修复判定
+    expect(describeVideoMediaError(1).shouldAutoRepair).toBe(false);
+    expect(describeVideoMediaError(2).label).toBe('MEDIA_ERR_NETWORK');
+    expect(describeVideoMediaError(2).shouldAutoRepair).toBe(false);
+    expect(describeVideoMediaError(3, 'decoder fail').shouldAutoRepair).toBe(true);
+    expect(describeVideoMediaError(3).detail).toContain('error=3');
+    expect(describeVideoMediaError(4, 'DEMUXER_ERROR').shouldAutoRepair).toBe(true);
+    expect(describeVideoMediaError(4).label).toBe('MEDIA_ERR_SRC_NOT_SUPPORTED');
+    expect(describeVideoMediaError(undefined).shouldAutoRepair).toBe(false);
 
     const overrideRes = resolveActiveBackdrop({
       isStudySurface: true,

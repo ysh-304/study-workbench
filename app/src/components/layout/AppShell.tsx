@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { getModuleById, getOrderedEnabledModules } from '../../core/moduleRegistry';
 import { useFocusClock, useFocusState } from '../../context/FocusContext';
-import { useWorkbench } from '../../context/WorkbenchContext';
+import { useThemeWallpaper, useUiNav } from '../../context/WorkbenchContext';
 import { formatTimerSeconds, getLocalDateKey } from '../../utils/dateStats';
 import { CommandPalette } from './CommandPalette';
 import { StudyBackdrop } from './StudyBackdrop';
@@ -21,7 +21,7 @@ import { StudyBackdrop } from './StudyBackdrop';
 function LiveFocusPill({ translucent }: { translucent: boolean }) {
   const { active, isForceLockActive } = useFocusState();
   const { displaySec } = useFocusClock();
-  const { setActiveModule } = useWorkbench();
+  const { setActiveModule } = useUiNav();
 
   if (!active) return null;
 
@@ -52,8 +52,8 @@ export function AppShell({
   children: ReactNode;
   hasUpdateBadge?: boolean;
 }) {
+  const { settings, effectiveTheme, updateSettings } = useThemeWallpaper();
   const {
-    settings,
     activeModule,
     setActiveModule,
     isImmersive,
@@ -62,10 +62,8 @@ export function AppShell({
     toggleSidebarCollapsed,
     dashboardEditMode,
     setDashboardEditMode,
-    effectiveTheme,
-    updateSettings,
     setCommandPaletteOpen,
-  } = useWorkbench();
+  } = useUiNav();
 
   const todayKey = getLocalDateKey();
 

@@ -1,7 +1,9 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type {
   FolderWallpaperItem,
+  NativeWallpaperItem,
   SystemWallpaperStatus,
+  TranscodeProgressEvent,
   WallpaperFolderBinding,
 } from '../types/models';
 
@@ -10,6 +12,32 @@ export interface FolderScanResponse {
   addedFolderId?: string;
   bindings: WallpaperFolderBinding[];
   items: FolderWallpaperItem[];
+}
+
+export interface NativeListResponse {
+  items: NativeWallpaperItem[];
+  storageBytes: number;
+}
+
+export interface NativeImportResponse {
+  cancelled?: boolean;
+  item?: NativeWallpaperItem;
+  items?: NativeWallpaperItem[];
+  storageBytes?: number;
+}
+
+export interface TranscodeFolderResponse {
+  id: string;
+  mediaUrl: string;
+  optimized: boolean;
+  cached: boolean;
+  storageBytes: number;
+}
+
+export interface WallpaperStorageStatsResponse {
+  bytes: number;
+  nativeCount: number;
+  cacheCount: number;
 }
 
 interface WallpaperBridgeNative {
@@ -24,6 +52,16 @@ interface WallpaperBridgeNative {
   listFolderWallpapers(): Promise<FolderScanResponse>;
   refreshWallpaperFolders(): Promise<FolderScanResponse>;
   removeWallpaperFolder(options: { folderId: string }): Promise<FolderScanResponse>;
+  listNativeWallpapers(): Promise<NativeListResponse>;
+  importNativeWallpaper(): Promise<NativeImportResponse>;
+  deleteNativeWallpaper(options: { id: string }): Promise<NativeListResponse>;
+  transcodeFolderWallpaper(options: { id: string }): Promise<TranscodeFolderResponse>;
+  cancelTranscode(): Promise<{ ok: boolean }>;
+  getWallpaperStorageStats(): Promise<WallpaperStorageStatsResponse>;
+  addListener(
+    eventName: 'transcodeProgress',
+    listenerFunc: (event: TranscodeProgressEvent) => void,
+  ): Promise<PluginListenerHandle>;
 }
 
 const nativePlugin = registerPlugin<WallpaperBridgeNative>('WallpaperBridge');
@@ -104,5 +142,82 @@ export const wallpaperBridge = {
       return { bindings: [], items: [] };
     }
     return nativePlugin.removeWallpaperFolder({ folderId });
+  },
+
+  async listNativeWallpapers(): Promise<NativeListResponse> {
+    if (!isNativeWallpaperSupported()) {
+      return { items: [], storageBytes: 0 };
+    }
+    try {
+      return await nativePlugin.listNativeWallpapers();
+    } catch {
+      return { items: [], storageBytes: 0 };
+    }
+  },
+
+  async importNativeWallpaper(): Promise<NativeImportResponse> {
+    if (!isNativeWallpaperSupported()) {
+      throw new Error('仅 Android 原生环境支持 FFmpeg 自动转码导入');
+    }
+    return nativePlugin.importNativeWallpaper();
+  },
+
+  async deleteNativeWallpaper(id: string): Promise<NativeListResponse> {
+    if (!isNativeWallpaperSupported()) {
+      return { items: [], storageBytes: 0 };
+    }
+    return nativePlugin.deleteNativeWallpaper({ id });
+  },
+
+  async transcodeFolderWallpaper(id: string): Promise<TranscodeFolderResponse> {
+    if (!isNativeWallpaperSupported()) {
+      throw new Error('仅 Android 原生环境支持自动转码修复');
+    }
+    return nativePlugin.transcodeFolderWallpaper({ id });
+  },
+
+  async cancelTranscode(): Promise<void> {
+    if (!isNativeWallpaperSupported()) return;
+    await nativePlugin.cancelTranscode().catch(() => {});
+  },
+
+  async getWallpaperStorageStats(): Promise<WallpaperStorageStatsResponse> {
+    if (!isNativeWallpaperSupported()) {
+      return { bytes: 0, nativeCount: 0, cacheCount: 0 };
+    }
+    try {
+      return await nativePlugin.getWallpaperStorageStats();
+    } catch {
+      return { bytes: 0, nativeCount: 0, cacheCount: 0 };
+    }
+  },
+
+  addTranscodeProgressListener(
+    handler: (event: TranscodeProgressEvent) => void,
+  ): () => void {
+    if (!isNativeWallpaperSupported()) {
+      return () => {};
+    }
+    let disposed = false;
+    let handle: PluginListenerHandle | null = null;
+    void nativePlugin
+      .addListener('transcodeProgress', (ev) => {
+        if (!disposed) handler(ev);
+      })
+      .then((h) => {
+        if (disposed) {
+          void h.remove();
+        } else {
+          handle = h;
+        }
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (handle) {
+        void handle.remove();
+        handle = null;
+      }
+    };
   },
 };

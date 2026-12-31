@@ -1,5 +1,5 @@
-import { useRef } from 'react';
-import { ImagePlus, Music2, Sparkles, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { ImagePlus, Loader2, Music2, Sparkles, Trash2, Upload, Volume2, VolumeX } from 'lucide-react';
 import {
   BUILTIN_AMBIENT_SOUNDS,
   BUILTIN_STUDY_SCENES,
@@ -10,7 +10,8 @@ import {
   describeGlobalWallpaper,
   inferWallpaperMediaKind,
 } from '../../core/wallpapers';
-import { useWorkbench } from '../../context/WorkbenchContext';
+import { useThemeWallpaper, useTranscodeProgress } from '../../context/WorkbenchContext';
+import { isNativeWallpaperSupported } from '../../native/wallpaperBridge';
 import type { AmbientParticlePreset, FocusHudPosition } from '../../types/models';
 import { formatBytes } from '../../utils/dateStats';
 import { ModalDialog } from '../../components/common/ModalDialog';
@@ -39,21 +40,55 @@ const HUD_POS_OPTIONS: Array<{ id: FocusHudPosition; label: string }> = [
 export function SceneAudioDrawer({ open, onClose }: SceneAudioDrawerProps) {
   const {
     settings,
+    nativeWallpapers,
     mediaBlobs,
     folderWallpapers,
+    ensureAllWebMediaLoaded,
     updateFocusScreen,
+    importNativeWallpaper,
+    deleteNativeWallpaper,
+    cancelTranscode,
     importMediaFile,
     deleteMediaBlob,
-  } = useWorkbench();
+  } = useThemeWallpaper();
+  const transcodeProgress = useTranscodeProgress();
+  const nativeSupported = isNativeWallpaperSupported();
   const fs = settings.focusScreen;
   const wallInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (open) void ensureAllWebMediaLoaded();
+  }, [ensureAllWebMediaLoaded, open]);
+
+  const transcodeActive = Boolean(
+    transcodeProgress &&
+      transcodeProgress.phase !== 'done' &&
+      transcodeProgress.phase !== 'cancelled' &&
+      transcodeProgress.phase !== 'error',
+  );
 
   const customWallpapers = mediaBlobs.filter(
     (m) => m.kind === 'wallpaper-image' || m.kind === 'wallpaper-video',
   );
   const customAudios = mediaBlobs.filter((m) => m.kind === 'audio');
-  const globalDesc = describeGlobalWallpaper(settings.wallpaper, mediaBlobs, folderWallpapers);
+  const globalDesc = describeGlobalWallpaper(
+    settings.wallpaper,
+    mediaBlobs,
+    folderWallpapers,
+    nativeWallpapers,
+  );
+
+  const handleImportWallpaperButton = async () => {
+    if (nativeSupported) {
+      const item = await importNativeWallpaper();
+      if (item) {
+        await updateFocusScreen({ sceneId: item.id });
+      }
+      return;
+    }
+    wallInputRef.current?.click();
+  };
 
   const handleImportWallpaper = async (file?: File) => {
     if (!file) return;
@@ -80,11 +115,12 @@ export function SceneAudioDrawer({ open, onClose }: SceneAudioDrawerProps) {
             <h2 className="text-xs font-bold text-txt-secondary">沉浸场景</h2>
             <button
               type="button"
-              onClick={() => wallInputRef.current?.click()}
+              disabled={transcodeActive}
+              onClick={() => void handleImportWallpaperButton()}
               className="wb-btn wb-btn-outline h-8 px-2.5 text-xs"
             >
               <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>导入壁纸或视频</span>
+              <span>{transcodeActive ? '处理中…' : '导入壁纸或视频'}</span>
             </button>
             <input
               ref={wallInputRef}
@@ -133,8 +169,58 @@ export function SceneAudioDrawer({ open, onClose }: SceneAudioDrawerProps) {
             })}
           </div>
 
-          {customWallpapers.length > 0 && (
+          {transcodeActive && transcodeProgress && (
+            <div className="flex items-center gap-2 rounded-xl border border-accent/30 bg-accent-soft/60 px-3 py-2 text-xs">
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">{transcodeProgress.message}</span>
+              <span className="shrink-0 font-bold text-accent tabular-nums">
+                {transcodeProgress.percent}%
+              </span>
+              <button
+                type="button"
+                onClick={() => void cancelTranscode()}
+                className="shrink-0 text-[11px] font-semibold text-rose-600 dark:text-rose-400"
+              >
+                取消
+              </button>
+            </div>
+          )}
+
+          {(nativeWallpapers.length > 0 || customWallpapers.length > 0) && (
             <div className="space-y-1.5">
+              {nativeWallpapers.map((item) => (
+                <div
+                  key={item.id}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                    fs.sceneId === item.id
+                      ? 'border-accent bg-accent-soft/60'
+                      : 'border-border-subtle bg-elevated'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => void updateFocusScreen({ sceneId: item.id })}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left font-medium text-txt"
+                  >
+                    <span className="truncate">
+                      {item.title} · {formatBytes(item.sizeBytes)}
+                    </span>
+                    {item.optimized && item.mediaKind === 'video' && (
+                      <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        已优化
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void deleteNativeWallpaper(item.id)}
+                    aria-label={`删除${item.title}`}
+                    className="rounded-lg p-1 text-txt-muted hover:text-rose-500"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
               {customWallpapers.map((item) => (
                 <div
                   key={item.id}

@@ -31,7 +31,7 @@ import {
   stopNativeFocusGuard,
   type FocusGuardPermissions,
 } from '../utils/focusGuard';
-import { useWorkbench } from './WorkbenchContext';
+import { useStudyData, useThemeWallpaper, useToastActions, useUiNav } from './WorkbenchContext';
 
 export interface StartFocusOptions {
   mode: FocusMode;
@@ -85,15 +85,10 @@ function computeElapsedMs(state: ActiveFocusState | null, nowMs: number): number
 }
 
 export function FocusProvider({ children }: { children: ReactNode }) {
-  const {
-    ready,
-    settings,
-    initialActiveFocus,
-    recordSession,
-    pushToast,
-    setIsImmersive,
-    updateSettings,
-  } = useWorkbench();
+  const { ready, initialActiveFocus, recordSession } = useStudyData();
+  const { settings, updateSettings } = useThemeWallpaper();
+  const { pushToast } = useToastActions();
+  const { setIsImmersive } = useUiNav();
 
   const [active, setActive] = useState<ActiveFocusState | null>(null);
   const [clockState, setClockState] = useState<FocusClockContextValue>({

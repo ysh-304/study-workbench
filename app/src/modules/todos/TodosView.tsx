@@ -8,7 +8,7 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
-import { useWorkbench } from '../../context/WorkbenchContext';
+import { useStudyData, useToastActions } from '../../context/WorkbenchContext';
 import type { StudyTask } from '../../types/models';
 import { getLocalDateKey } from '../../utils/dateStats';
 import { SubjectBadge } from '../../components/common/SubjectBadge';
@@ -21,15 +21,8 @@ const PRIORITY_LABELS: Record<StudyTask['priority'], { label: string; cls: strin
 };
 
 export function TodosView() {
-  const {
-    subjects,
-    subjectMap,
-    tasks,
-    saveTask,
-    deleteTask,
-    startFocusForTask,
-    pushToast,
-  } = useWorkbench();
+  const { subjects, subjectMap, tasks, saveTask, deleteTask, startFocusForTask } = useStudyData();
+  const { pushToast } = useToastActions();
 
   const todayKey = getLocalDateKey();
   const [scope, setScope] = useState<'today' | 'all'>('today');

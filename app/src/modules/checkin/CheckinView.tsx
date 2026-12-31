@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { CalendarCheck, CheckCircle2, Clock, Flame } from 'lucide-react';
-import { useWorkbench } from '../../context/WorkbenchContext';
+import { useStudyData, useToastActions } from '../../context/WorkbenchContext';
 import type { CheckinMood } from '../../types/models';
 import {
   computeCheckinStreak,
@@ -18,7 +18,8 @@ const MOOD_OPTIONS: Array<{ id: CheckinMood; label: string }> = [
 ];
 
 export function CheckinView() {
-  const { checkins, sessions, tasks, saveCheckin, pushToast } = useWorkbench();
+  const { checkins, sessions, tasks, saveCheckin } = useStudyData();
+  const { pushToast } = useToastActions();
   const todayKey = getLocalDateKey();
   const existingToday = checkins.find((c) => c.dateKey === todayKey);
 

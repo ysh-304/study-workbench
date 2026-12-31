@@ -59,6 +59,36 @@ export interface FolderWallpaperItem {
   mediaUrl: string;
   thumbUrl: string | null;
   sizeBytes: number;
+  optimized?: boolean;
+}
+
+export interface NativeWallpaperItem {
+  id: string;
+  title: string;
+  mediaKind: 'image' | 'video';
+  originTag: WallpaperOriginTag;
+  mimeType: string;
+  mediaUrl: string;
+  thumbUrl: string | null;
+  sizeBytes: number;
+  optimized: boolean;
+  createdAt: number;
+}
+
+export type TranscodePhase =
+  | 'probing'
+  | 'extracting'
+  | 'transcoding'
+  | 'finalizing'
+  | 'done'
+  | 'cancelled'
+  | 'error';
+
+export interface TranscodeProgressEvent {
+  id: string;
+  phase: TranscodePhase;
+  percent: number;
+  message: string;
 }
 
 export interface WallpaperFolderBinding {
@@ -255,6 +285,7 @@ export interface ActiveFocusState {
 export interface StorageStats {
   dataBytesEstimate: number;
   mediaBytes: number;
+  nativeMediaBytes?: number;
   mediaCount: number;
   taskCount: number;
   noteCount: number;

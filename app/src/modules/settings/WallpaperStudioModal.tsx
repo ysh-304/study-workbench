@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
   FolderOpen,
   ImagePlus,
+  Loader2,
   RefreshCw,
   RotateCcw,
   Search,
@@ -21,7 +22,8 @@ import {
   inferWallpaperMediaKind,
 } from '../../core/wallpapers';
 import { useFocusState } from '../../context/FocusContext';
-import { useWorkbench } from '../../context/WorkbenchContext';
+import { useThemeWallpaper, useTranscodeProgress } from '../../context/WorkbenchContext';
+import { isNativeWallpaperSupported } from '../../native/wallpaperBridge';
 import type { WallpaperCatalogTab } from '../../types/models';
 import { formatBytes } from '../../utils/dateStats';
 import { ModalDialog } from '../../components/common/ModalDialog';
@@ -46,14 +48,19 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
   const {
     settings,
     effectiveTheme,
+    nativeWallpapers,
     mediaBlobs,
     mediaUrlMap,
     folderBindings,
     folderWallpapers,
     folderLoading,
     systemWallpaperStatus,
+    ensureAllWebMediaLoaded,
     updateWallpaper,
     selectGlobalWallpaper,
+    importNativeWallpaper,
+    deleteNativeWallpaper,
+    cancelTranscode,
     importMediaFile,
     deleteMediaBlob,
     pickWallpaperFolder,
@@ -61,17 +68,30 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
     removeWallpaperFolder,
     openWallpaperEngine,
     openLiveWallpaperChooser,
-  } = useWorkbench();
+  } = useThemeWallpaper();
+  const transcodeProgress = useTranscodeProgress();
   const { isForceLockActive } = useFocusState();
+  const nativeSupported = isNativeWallpaperSupported();
 
   const [tab, setTab] = useState<WallpaperCatalogTab>('all');
   const [query, setQuery] = useState('');
   const [romHelpOpen, setRomHelpOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    if (open) void ensureAllWebMediaLoaded();
+  }, [ensureAllWebMediaLoaded, open]);
+
   const wp = settings.wallpaper ?? DEFAULT_WALLPAPER_SETTINGS;
   const isGlassActive = wp.source !== 'none';
-  const currentLabel = describeGlobalWallpaper(wp, mediaBlobs, folderWallpapers);
+  const currentLabel = describeGlobalWallpaper(wp, mediaBlobs, folderWallpapers, nativeWallpapers);
+
+  const transcodeActive = Boolean(
+    transcodeProgress &&
+      transcodeProgress.phase !== 'done' &&
+      transcodeProgress.phase !== 'cancelled' &&
+      transcodeProgress.phase !== 'error',
+  );
 
   const localWallpapers = useMemo(
     () =>
@@ -93,6 +113,19 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
         query,
       ),
     [query, tab],
+  );
+
+  const nativeFiltered = useMemo(
+    () =>
+      filterWallpaperItems(
+        nativeWallpapers.map((item) => ({
+          ...item,
+          category: 'local' as const,
+        })),
+        tab,
+        query,
+      ),
+    [nativeWallpapers, query, tab],
   );
 
   const localFiltered = useMemo(
@@ -126,6 +159,17 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
     () => folderBindings.reduce((sum, b) => sum + b.skippedSceneCount, 0),
     [folderBindings],
   );
+
+  const handleImportButton = async () => {
+    if (nativeSupported) {
+      const item = await importNativeWallpaper();
+      if (item) {
+        await selectGlobalWallpaper('local', item.id, { isForceLockActive });
+      }
+      return;
+    }
+    fileInputRef.current?.click();
+  };
 
   const handleImportLocal = async (file?: File) => {
     if (!file) return;
@@ -224,6 +268,34 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
           </div>
         </div>
 
+        {/* 内联转码进度条（Android FFmpeg 自动探测/转码时可见并可随时取消） */}
+        {transcodeActive && transcodeProgress && (
+          <div className="flex items-center gap-3 rounded-2xl border border-accent/35 bg-accent-soft/60 px-3.5 py-2.5 text-xs">
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" aria-hidden="true" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-semibold text-txt">{transcodeProgress.message}</span>
+                <span className="shrink-0 font-bold text-accent tabular-nums">
+                  {transcodeProgress.percent}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-card/80">
+                <div
+                  className="h-full rounded-full bg-accent transition-[width] duration-200"
+                  style={{ width: `${Math.min(100, Math.max(4, transcodeProgress.percent))}%` }}
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void cancelTranscode()}
+              className="wb-btn wb-btn-outline h-7 shrink-0 px-2.5 text-[11px] text-rose-600 dark:text-rose-400"
+            >
+              取消
+            </button>
+          </div>
+        )}
+
         {/* 1. 开箱即用 · 内置轻量壁纸 */}
         {showBuiltinSection && builtinFiltered.length > 0 && (
           <section className="space-y-2.5">
@@ -261,16 +333,19 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
               <div>
                 <h2 className="text-xs font-bold text-txt">本地壁纸与 MPKG 导入</h2>
                 <p className="text-[11px] text-txt-muted">
-                  支持 MP4 / WebM / MOV / MKV / GIF / WebP / 图片及 .mpkg / .pkg 壁纸包
+                  {nativeSupported
+                    ? '原生私有仓库存储（不限 80 MB），导入自动探测并用内置 FFmpeg 转码为 WebView 兼容 H.264'
+                    : '支持 MP4 / WebM / MOV / MKV / GIF / WebP / 图片及 .mpkg / .pkg 壁纸包'}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
+                disabled={transcodeActive}
+                onClick={() => void handleImportButton()}
                 className="wb-btn wb-btn-outline h-8 px-3 text-xs"
               >
                 <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>导入媒体</span>
+                <span>{transcodeActive ? '处理中…' : '导入媒体'}</span>
               </button>
               <input
                 ref={fileInputRef}
@@ -284,12 +359,37 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
               />
             </div>
 
-            {localFiltered.length === 0 ? (
+            {nativeFiltered.length === 0 && localFiltered.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-border-strong px-4 py-4 text-center text-xs text-txt-muted">
                 {query ? '没有匹配的本地壁纸。' : '尚未导入本地图片、动态视频或 .mpkg 壁纸包。'}
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                {nativeFiltered.map((item) => {
+                  const isVideo = item.mediaKind === 'video';
+                  const isAnimatedGif =
+                    (item.originTag === 'local-gif' || item.originTag === 'mpkg-gif') &&
+                    item.sizeBytes <= MAX_INLINE_GIF_PREVIEW_BYTES;
+                  return (
+                    <WallpaperTileCard
+                      key={item.id}
+                      title={item.title}
+                      subtitle={formatBytes(item.sizeBytes)}
+                      badge={getOriginBadgeLabel(item.originTag, item.mediaKind)}
+                      optimized={item.optimized}
+                      isVideo={isVideo}
+                      imageUrl={isAnimatedGif ? item.mediaUrl : item.thumbUrl}
+                      videoUrl={isVideo && !item.thumbUrl ? item.mediaUrl : null}
+                      selected={wp.source === 'local' && wp.selectedId === item.id}
+                      ariaLabel={`应用本地壁纸 ${item.title}`}
+                      deleteLabel={`删除 ${item.title}`}
+                      onSelect={() =>
+                        void selectGlobalWallpaper('local', item.id, { isForceLockActive })
+                      }
+                      onDelete={() => void deleteNativeWallpaper(item.id)}
+                    />
+                  );
+                })}
                 {localFiltered.map((item) => {
                   const isVideo = item.kind === 'wallpaper-video';
                   const blobUrl = mediaUrlMap.get(item.id) ?? null;
@@ -407,6 +507,7 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
                       title={item.title}
                       subtitle={item.sizeBytes > 0 ? formatBytes(item.sizeBytes) : undefined}
                       badge={getOriginBadgeLabel(item.originTag, item.mediaKind)}
+                      optimized={Boolean(item.optimized)}
                       isVideo={item.mediaKind === 'video'}
                       imageUrl={previewImg}
                       selected={wp.source === 'folder' && wp.selectedId === item.id}

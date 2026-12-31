@@ -11,7 +11,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { useWorkbench } from '../../context/WorkbenchContext';
+import { useStudyData, useToastActions, useUiNav } from '../../context/WorkbenchContext';
 import type { NoteItem } from '../../types/models';
 import {
   buildBacklinksMap,
@@ -22,15 +22,9 @@ import {
 import { MarkdownPreview } from './MarkdownPreview';
 
 export function NotesView() {
-  const {
-    notes,
-    selectedNoteId,
-    setSelectedNoteId,
-    saveNote,
-    deleteNote,
-    openOrCreateNoteByTitle,
-    pushToast,
-  } = useWorkbench();
+  const { notes, saveNote, deleteNote, openOrCreateNoteByTitle } = useStudyData();
+  const { selectedNoteId, setSelectedNoteId } = useUiNav();
+  const { pushToast } = useToastActions();
 
   const [query, setQuery] = useState('');
   const [viewMode, setViewMode] = useState<'split' | 'edit' | 'read'>('split');

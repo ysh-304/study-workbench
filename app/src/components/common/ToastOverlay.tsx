@@ -1,8 +1,8 @@
 import { CheckCircle2, Info, X, XCircle } from 'lucide-react';
-import { useWorkbench } from '../../context/WorkbenchContext';
+import { useToast } from '../../context/WorkbenchContext';
 
 export function ToastOverlay() {
-  const { toasts, dismissToast } = useWorkbench();
+  const { toasts, dismissToast } = useToast();
   if (toasts.length === 0) return null;
 
   return (

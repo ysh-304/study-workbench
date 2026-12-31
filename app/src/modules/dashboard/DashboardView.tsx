@@ -21,7 +21,7 @@ import {
   updateDashboardCard,
 } from '../../core/moduleRegistry';
 import { DEFAULT_DASHBOARD_CARDS } from '../../db/defaults';
-import { useWorkbench } from '../../context/WorkbenchContext';
+import { useStudyData, useThemeWallpaper, useToastActions, useUiNav } from '../../context/WorkbenchContext';
 import type { DashboardCardId } from '../../types/models';
 import {
   computeCheckinStreak,
@@ -37,24 +37,20 @@ import { FocusHeroCard } from './FocusHeroCard';
 import { WeeklyCheckinCard } from './WeeklyCheckinCard';
 
 export function DashboardView() {
+  const { settings, updateSettings } = useThemeWallpaper();
   const {
-    settings,
     subjects,
     subjectMap,
     tasks,
     sessions,
     checkins,
     notes,
-    dashboardEditMode,
-    setDashboardEditMode,
-    updateSettings,
     saveTask,
     saveCheckin,
-    setActiveModule,
-    setSelectedNoteId,
     startFocusForTask,
-    pushToast,
-  } = useWorkbench();
+  } = useStudyData();
+  const { dashboardEditMode, setDashboardEditMode, setActiveModule, setSelectedNoteId } = useUiNav();
+  const { pushToast } = useToastActions();
 
   const [quickTask, setQuickTask] = useState('');
   const todayKey = getLocalDateKey();

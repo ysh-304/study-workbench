@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   BellRing,
@@ -20,7 +20,7 @@ import {
 import { BUILTIN_AMBIENT_SOUNDS, getSceneById } from '../../core/scenes';
 import { DEFAULT_LOCK_MOTTO } from '../../db/defaults';
 import { useFocusClock, useFocusState } from '../../context/FocusContext';
-import { useWorkbench } from '../../context/WorkbenchContext';
+import { useStudyData, useThemeWallpaper, useToastActions, useUiNav } from '../../context/WorkbenchContext';
 import type { FocusMode } from '../../types/models';
 import { formatTimerSeconds, getLocalDateKey } from '../../utils/dateStats';
 import { launchNativeApp } from '../../utils/focusGuard';
@@ -28,8 +28,11 @@ import { PinLockModal } from '../../components/common/PinLockModal';
 import { AllowedAppsModal } from './AllowedAppsModal';
 import { ImmersiveDeskClock } from './ImmersiveDeskClock';
 import { LockMottoModal } from './LockMottoModal';
-import { SceneAudioDrawer } from './SceneAudioDrawer';
 import { WebLockOverlay } from './WebLockOverlay';
+
+const SceneAudioDrawer = lazy(() =>
+  import('./SceneAudioDrawer').then((m) => ({ default: m.SceneAudioDrawer })),
+);
 
 const MODE_OPTIONS: Array<{ id: FocusMode; label: string }> = [
   { id: 'pomodoro', label: '番茄钟' },
@@ -55,17 +58,10 @@ function LiveNowClock() {
 }
 
 export function FocusStudioView() {
-  const {
-    settings,
-    subjects,
-    tasks,
-    isImmersive,
-    setIsImmersive,
-    pendingFocusTaskId,
-    clearPendingFocusTask,
-    updateSettings,
-    pushToast,
-  } = useWorkbench();
+  const { settings, updateSettings } = useThemeWallpaper();
+  const { subjects, tasks } = useStudyData();
+  const { isImmersive, setIsImmersive, pendingFocusTaskId, clearPendingFocusTask } = useUiNav();
+  const { pushToast } = useToastActions();
 
   const {
     active,
@@ -765,7 +761,11 @@ export function FocusStudioView() {
         </div>
       )}
 
-      <SceneAudioDrawer open={sceneDrawerOpen} onClose={() => setSceneDrawerOpen(false)} />
+      {sceneDrawerOpen && (
+        <Suspense fallback={null}>
+          <SceneAudioDrawer open={sceneDrawerOpen} onClose={() => setSceneDrawerOpen(false)} />
+        </Suspense>
+      )}
       <LockMottoModal
         open={mottoModalOpen}
         value={lockMotto}

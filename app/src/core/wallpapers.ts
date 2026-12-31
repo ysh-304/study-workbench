@@ -3,6 +3,7 @@ import type {
   GlobalWallpaperSettings,
   GlobalWallpaperSource,
   MediaBlobRecord,
+  NativeWallpaperItem,
   WallpaperCatalogTab,
 } from '../types/models';
 import { FOLLOW_GLOBAL_SCENE_ID, getSceneById, type StudySceneDescriptor } from './scenes';
@@ -189,6 +190,7 @@ export function describeGlobalWallpaper(
   wp: GlobalWallpaperSettings,
   mediaBlobs: MediaBlobRecord[],
   folderWallpapers: FolderWallpaperItem[],
+  nativeWallpapers: NativeWallpaperItem[] = [],
 ): string {
   switch (wp.source) {
     case 'none':
@@ -196,6 +198,8 @@ export function describeGlobalWallpaper(
     case 'builtin':
       return `内置 · ${getBuiltinWallpaperById(wp.selectedId).name}`;
     case 'local': {
+      const nativeHit = nativeWallpapers.find((m) => m.id === wp.selectedId);
+      if (nativeHit) return `本地 · ${nativeHit.title}`;
       const hit = mediaBlobs.find((m) => m.id === wp.selectedId);
       return hit ? `本地 · ${hit.name}` : '本地素材已失效';
     }
@@ -208,19 +212,87 @@ export function describeGlobalWallpaper(
   }
 }
 
+export interface VideoMediaErrorInfo {
+  code: number;
+  label: string;
+  detail: string;
+  shouldAutoRepair: boolean;
+}
+
+export function describeVideoMediaError(
+  code?: number | null,
+  rawMessage?: string | null,
+): VideoMediaErrorInfo {
+  const errCode = typeof code === 'number' ? code : 0;
+  const suffix = rawMessage && rawMessage.trim() ? `（${rawMessage.trim()}）` : '';
+  switch (errCode) {
+    case 1:
+      return {
+        code: 1,
+        label: 'MEDIA_ERR_ABORTED',
+        detail: `视频播放被中断${suffix}`,
+        shouldAutoRepair: false,
+      };
+    case 2:
+      return {
+        code: 2,
+        label: 'MEDIA_ERR_NETWORK',
+        detail: `本地流媒体读取失败${suffix}`,
+        shouldAutoRepair: false,
+      };
+    case 3:
+      return {
+        code: 3,
+        label: 'MEDIA_ERR_DECODE',
+        detail: `当前 WebView 无法解码该视频流（error=3）${suffix}`,
+        shouldAutoRepair: true,
+      };
+    case 4:
+      return {
+        code: 4,
+        label: 'MEDIA_ERR_SRC_NOT_SUPPORTED',
+        detail: `视频封装或编码不受当前 WebView 支持（error=4）${suffix}`,
+        shouldAutoRepair: true,
+      };
+    default:
+      return {
+        code: errCode,
+        label: 'MEDIA_ERR_UNKNOWN',
+        detail: `视频播放发生未知错误（error=${errCode}）${suffix}`,
+        shouldAutoRepair: false,
+      };
+  }
+}
+
 export type ActiveBackdropState =
   | { kind: 'none' }
   | { kind: 'system-live'; dim: number; previewFallback: boolean }
   | { kind: 'builtin-theme'; wallpaper: BuiltinThemeWallpaper; dim: number }
   | { kind: 'study-scene'; scene: StudySceneDescriptor; dim: number }
-  | { kind: 'video'; url: string; dim: number; title: string; origin: 'local' | 'folder' }
-  | { kind: 'image'; url: string; dim: number; title: string; origin: 'local' | 'folder' };
+  | {
+      kind: 'video';
+      url: string;
+      dim: number;
+      title: string;
+      origin: 'native' | 'folder' | 'local-blob';
+      assetId: string;
+      optimized: boolean;
+    }
+  | {
+      kind: 'image';
+      url: string;
+      dim: number;
+      title: string;
+      origin: 'native' | 'folder' | 'local-blob';
+      assetId: string;
+    };
 
 export interface ResolveActiveBackdropInput {
   isStudySurface: boolean;
   focusSceneId: string;
   focusOverlayDim: number;
   globalWallpaper: GlobalWallpaperSettings;
+  nativeWallpapers?: NativeWallpaperItem[];
   mediaBlobs: MediaBlobRecord[];
   mediaUrlMap: Map<string, string>;
   folderWallpapers: FolderWallpaperItem[];
@@ -233,6 +305,7 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
     focusSceneId,
     focusOverlayDim,
     globalWallpaper,
+    nativeWallpapers = [],
     mediaBlobs,
     mediaUrlMap,
     folderWallpapers,
@@ -240,16 +313,52 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
   } = input;
 
   if (isStudySurface && focusSceneId !== FOLLOW_GLOBAL_SCENE_ID) {
+    if (focusSceneId.startsWith('nw_')) {
+      const nativeItem = nativeWallpapers.find((m) => m.id === focusSceneId);
+      if (nativeItem && nativeItem.mediaUrl) {
+        if (nativeItem.mediaKind === 'video') {
+          return {
+            kind: 'video',
+            url: nativeItem.mediaUrl,
+            dim: focusOverlayDim,
+            title: nativeItem.title,
+            origin: 'native',
+            assetId: nativeItem.id,
+            optimized: nativeItem.optimized,
+          };
+        }
+        return {
+          kind: 'image',
+          url: nativeItem.mediaUrl,
+          dim: focusOverlayDim,
+          title: nativeItem.title,
+          origin: 'native',
+          assetId: nativeItem.id,
+        };
+      }
+    }
     if (focusSceneId.startsWith('custom:')) {
       const blob = mediaBlobs.find((m) => m.id === focusSceneId);
       const url = blob ? mediaUrlMap.get(blob.id) : undefined;
       if (blob && url) {
+        if (blob.kind === 'wallpaper-video') {
+          return {
+            kind: 'video',
+            url,
+            dim: focusOverlayDim,
+            title: blob.name,
+            origin: 'local-blob',
+            assetId: blob.id,
+            optimized: false,
+          };
+        }
         return {
-          kind: blob.kind === 'wallpaper-video' ? 'video' : 'image',
+          kind: 'image',
           url,
           dim: focusOverlayDim,
           title: blob.name,
-          origin: 'local',
+          origin: 'local-blob',
+          assetId: blob.id,
         };
       }
     }
@@ -279,15 +388,49 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
         dim: globalWallpaper.backdropDim,
       };
     case 'local': {
+      const nativeItem = nativeWallpapers.find((m) => m.id === globalWallpaper.selectedId);
+      if (nativeItem && nativeItem.mediaUrl) {
+        if (nativeItem.mediaKind === 'video') {
+          return {
+            kind: 'video',
+            url: nativeItem.mediaUrl,
+            dim: globalWallpaper.backdropDim,
+            title: nativeItem.title,
+            origin: 'native',
+            assetId: nativeItem.id,
+            optimized: nativeItem.optimized,
+          };
+        }
+        return {
+          kind: 'image',
+          url: nativeItem.mediaUrl,
+          dim: globalWallpaper.backdropDim,
+          title: nativeItem.title,
+          origin: 'native',
+          assetId: nativeItem.id,
+        };
+      }
       const blob = mediaBlobs.find((m) => m.id === globalWallpaper.selectedId);
       const url = blob ? mediaUrlMap.get(blob.id) : undefined;
       if (blob && url) {
+        if (blob.kind === 'wallpaper-video') {
+          return {
+            kind: 'video',
+            url,
+            dim: globalWallpaper.backdropDim,
+            title: blob.name,
+            origin: 'local-blob',
+            assetId: blob.id,
+            optimized: false,
+          };
+        }
         return {
-          kind: blob.kind === 'wallpaper-video' ? 'video' : 'image',
+          kind: 'image',
           url,
           dim: globalWallpaper.backdropDim,
           title: blob.name,
-          origin: 'local',
+          origin: 'local-blob',
+          assetId: blob.id,
         };
       }
       return fallbackForStudy();
@@ -295,12 +438,24 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
     case 'folder': {
       const entry = folderWallpapers.find((item) => item.id === globalWallpaper.selectedId);
       if (entry && entry.mediaUrl) {
+        if (entry.mediaKind === 'video') {
+          return {
+            kind: 'video',
+            url: entry.mediaUrl,
+            dim: globalWallpaper.backdropDim,
+            title: entry.title,
+            origin: 'folder',
+            assetId: entry.id,
+            optimized: Boolean(entry.optimized),
+          };
+        }
         return {
-          kind: entry.mediaKind,
+          kind: 'image',
           url: entry.mediaUrl,
           dim: globalWallpaper.backdropDim,
           title: entry.title,
           origin: 'folder',
+          assetId: entry.id,
         };
       }
       return fallbackForStudy();

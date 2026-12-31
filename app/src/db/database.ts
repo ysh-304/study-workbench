@@ -140,15 +140,33 @@ export async function loadWorkbenchData(): Promise<LoadedWorkbenchData> {
     settings = initial.settings;
   }
 
-  let [subjects, tasks, sessions, checkins, notes, mediaBlobs, activeFocus] = await Promise.all([
+  let [subjects, tasks, sessions, checkins, notes, activeFocus] = await Promise.all([
     getAll<Subject>(STORES.subjects),
     getAll<StudyTask>(STORES.tasks),
     getAll<FocusSession>(STORES.sessions),
     getAll<CheckinRecord>(STORES.checkins),
     getAll<NoteItem>(STORES.notes),
-    getAll<MediaBlobRecord>(STORES.mediaBlobs),
     getByKey<ActiveFocusState>(STORES.activeFocus, 'active'),
   ]);
+
+  // 延迟加载 IndexedDB 媒体：首屏仅按需加载当前激活壁纸 / 白噪音引用的 custom:* 条目，避免启动时全量加载大 Blob
+  const activeMediaIds = new Set<string>();
+  const wp = settings.wallpaper;
+  if (wp?.source === 'local' && wp.selectedId.startsWith('custom:')) {
+    activeMediaIds.add(wp.selectedId);
+  }
+  const fs = settings.focusScreen;
+  if (fs?.sceneId?.startsWith('custom:')) {
+    activeMediaIds.add(fs.sceneId);
+  }
+  if (fs?.ambientSound?.startsWith('custom:')) {
+    activeMediaIds.add(fs.ambientSound);
+  }
+  const mediaBlobs = (
+    await Promise.all(
+      Array.from(activeMediaIds).map((id) => getByKey<MediaBlobRecord>(STORES.mediaBlobs, id)),
+    )
+  ).filter((item): item is MediaBlobRecord => Boolean(item));
 
   if ((settings.schemaVersion ?? 1) < CURRENT_SCHEMA_VERSION) {
     const toDelete = findLegacySeedKeysToDelete({ tasks, notes, sessions, checkins });
@@ -218,8 +236,38 @@ export const dbSaveNote = (note: NoteItem) => putRow(STORES.notes, note);
 export const dbDeleteNote = (id: string) => deleteByKey(STORES.notes, id);
 export const dbSaveMediaBlob = (record: MediaBlobRecord) => putRow(STORES.mediaBlobs, record);
 export const dbDeleteMediaBlob = (id: string) => deleteByKey(STORES.mediaBlobs, id);
+export const dbGetMediaBlobById = (id: string) => getByKey<MediaBlobRecord>(STORES.mediaBlobs, id);
+export const dbGetAllMediaBlobs = async (): Promise<MediaBlobRecord[]> => {
+  const rows = await getAll<MediaBlobRecord>(STORES.mediaBlobs);
+  return rows.sort((a, b) => b.createdAt - a.createdAt);
+};
 export const dbSaveActiveFocus = (state: ActiveFocusState) => putRow(STORES.activeFocus, state);
 export const dbClearActiveFocus = () => deleteByKey(STORES.activeFocus, 'active');
+
+export async function dbEstimateMediaStats(): Promise<{ mediaBytes: number; mediaCount: number }> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORES.mediaBlobs, 'readonly');
+    const store = tx.objectStore(STORES.mediaBlobs);
+    let mediaBytes = 0;
+    let mediaCount = 0;
+    const req = store.openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) {
+        resolve({ mediaBytes, mediaCount });
+        return;
+      }
+      const val = cursor.value as Partial<MediaBlobRecord> | undefined;
+      if (val) {
+        mediaBytes += typeof val.sizeBytes === 'number' ? val.sizeBytes : 0;
+        mediaCount += 1;
+      }
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error ?? new Error('统计媒体空间失败'));
+  });
+}
 
 export async function dbDeleteSubjectAndMigrate(subjectId: string, fallbackId = 'other'): Promise<void> {
   const db = await openDatabase();
@@ -301,6 +349,34 @@ export function estimateStorageStats(data: LoadedWorkbenchData): StorageStats {
     dataBytesEstimate: encoder.encode(dataJson).byteLength,
     mediaBytes,
     mediaCount: data.mediaBlobs.length,
+    taskCount: data.tasks.length,
+    noteCount: data.notes.length,
+    sessionCount: data.sessions.length,
+    checkinCount: data.checkins.length,
+  };
+}
+
+export async function estimateStorageStatsAsync(
+  data: Omit<LoadedWorkbenchData, 'mediaBlobs' | 'activeFocus'>,
+  nativeStats?: { bytes: number; nativeCount: number },
+): Promise<StorageStats> {
+  const encoder = new TextEncoder();
+  const dataJson = JSON.stringify({
+    settings: data.settings,
+    subjects: data.subjects,
+    tasks: data.tasks,
+    sessions: data.sessions,
+    checkins: data.checkins,
+    notes: data.notes,
+  });
+  const idbStats = await dbEstimateMediaStats().catch(() => ({ mediaBytes: 0, mediaCount: 0 }));
+  const nativeBytes = nativeStats?.bytes ?? 0;
+  const nativeCount = nativeStats?.nativeCount ?? 0;
+  return {
+    dataBytesEstimate: encoder.encode(dataJson).byteLength,
+    mediaBytes: idbStats.mediaBytes + nativeBytes,
+    nativeMediaBytes: nativeBytes,
+    mediaCount: idbStats.mediaCount + nativeCount,
     taskCount: data.tasks.length,
     noteCount: data.notes.length,
     sessionCount: data.sessions.length,

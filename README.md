@@ -5,7 +5,8 @@
 ## 核心特性
 
 - **可插拔模块与 12 列自定义 Bento 首页**：自由开关并重排「沉浸自习室 / 待办与科目 / 知识笔记 / 打卡热力图」，首页卡片支持显隐、排序、半宽/全宽与 1/2 格高度切换。
-- **全局动态壁纸中心与自适应液态玻璃（Liquid Glass）**：统一收口 6 款内置轻量微光壁纸、本地壁纸导入（MP4/M4V/WebM/MOV/MKV/3GP/OGV/GIF/WebP/APNG/AVIF/HEIC 及 Wallpaper Engine `.mpkg`/`.pkg` 包）、Android 公共文件夹 3 层 SAF 扫描（零复制切片解析 `.mpkg`/`.pkg` 内置视频/NEST `scene.pkg`/`TEXB` 媒体/动图封面，并兼容 PC Steam Workshop 目录，内置 `127.0.0.1` + Token + `HTTP 206` Range 本地流服务）以及 Android 系统动态壁纸透传（Wallpaper Engine 联动，含安装检测与一键跳转）；设置页与壁纸库全分区统一小方框预览网格，开启任意壁纸后自动切换为跟随浅色/深色主题的液态玻璃质感。
+- **全局动态壁纸中心与自适应液态玻璃（Liquid Glass）**：统一收口 6 款内置轻量微光壁纸、本地壁纸导入（Android 端直存私有仓库 `filesDir/wallpapers/`，绕开 IndexedDB 80 MB 上限，内置 16KB 页对齐 FFmpeg `libx264` 自动探测并将不兼容视频 / `.mpkg` 内嵌视频流转为 WebView 通用 H.264 8-bit MP4，带实时进度条与取消按钮；Web 预览端通过 `core/mpkgParser.ts` 与 IndexedDB 降级支持）、Android 公共文件夹 3 层 SAF 扫描（零复制切片解析 `.mpkg`/`.pkg` 与 PC Steam Workshop 目录，内置 `127.0.0.1` + Token + `HTTP 206` Range 本地流服务，并在播放解码失败时自动触发单次转码修复与 LRU 缓存）以及 Android 系统动态壁纸透传（Wallpaper Engine 联动，含安装检测与一键跳转）；全局壁纸与自习室独立壁纸统一复用原生资产模型，保留 WebView `<video>` 渲染确保跟随浅色/深色主题的液态玻璃毛玻璃模糊效果完整可用。
+- **模块化分层与冷启动优化**：前端状态拆分为 UI/Toast 导航、主题/壁纸（转码进度独立订阅）与学习数据三层 Context；存储统计异步化并计入原生壁纸空间，IndexedDB 大媒体冷启动按需加载，非首屏重型模块与弹窗采用 `React.lazy` 按需分包。
 - **沉浸自习室**：支持「跟随全局壁纸」或独立覆盖 6 款程序化书房场景 + Canvas 氛围微粒（飘雪 / 樱瓣 / 细雨 / 光尘 / 星芒）+ Web Audio 合成 6 款自然白噪音（默认静音），支持导入本地图片/视频壁纸与音频、切后台自动暂停省电、自定义背景压暗及 HUD 位置/显隐。
 - **Android 原生强制锁机与允许应用白名单**：
   - 支持番茄钟（1~240 分钟自定义）、倒计时、正计时、5 分钟起步；
