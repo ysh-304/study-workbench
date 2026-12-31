@@ -1,4 +1,4 @@
-import { Clock, ExternalLink, Minimize2, Pause, Play, Square, Volume2, VolumeX } from 'lucide-react';
+import { Clock, ExternalLink, Minimize2, Music2, Pause, Play, Square, Volume2, VolumeX } from 'lucide-react';
 import type { ActiveFocusState, AllowedAppItem, AppSettings, FocusMode } from '../../types/models';
 import { formatTimerSeconds } from '../../utils/dateStats';
 import { LiveNowClock } from './FocusTimerPanel';
@@ -17,6 +17,9 @@ interface FocusImmersiveViewProps {
   lockMotto: string;
   allowedApps: AllowedAppItem[];
   onOpenSceneDrawer: () => void;
+  onToggleMusic: () => void;
+  isMusicPlaying: boolean;
+  isMusicOpen: boolean;
   onOpenDeskClock: () => void;
   onExitImmersive: () => void;
   onStart: () => void;
@@ -40,6 +43,9 @@ export function FocusImmersiveView({
   lockMotto,
   allowedApps,
   onOpenSceneDrawer,
+  onToggleMusic,
+  isMusicPlaying,
+  isMusicOpen,
   onOpenDeskClock,
   onExitImmersive,
   onStart,
@@ -73,6 +79,23 @@ export function FocusImmersiveView({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleMusic}
+            aria-label="开关音乐播放器"
+            aria-pressed={isMusicOpen}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium text-white backdrop-blur transition ${
+              isMusicOpen
+                ? 'border-sky-400/55 bg-sky-500/35 hover:bg-sky-500/45'
+                : 'border-white/20 bg-slate-950/45 hover:bg-slate-900/65'
+            }`}
+          >
+            <Music2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">音乐</span>
+            {isMusicPlaying && (
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-300" aria-hidden="true" />
+            )}
+          </button>
           <button
             type="button"
             onClick={onOpenSceneDrawer}

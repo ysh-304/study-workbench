@@ -186,7 +186,79 @@ export interface AppSettings {
   leaveGraceSec: number;
   soundEnabled: boolean;
   vibrateEnabled: boolean;
+  musicPlayer?: MusicPlayerSettings;
   updatedAt: number;
+}
+
+export type MusicSourceMode = 'local' | 'external';
+export type MusicPlayMode = 'order' | 'single' | 'shuffle';
+export type MusicWindowMode = 'hidden' | 'mini' | 'expanded';
+
+export interface MusicWindowPosition {
+  x: number;
+  y: number;
+}
+
+export interface MusicPlayerSettings {
+  windowMode: MusicWindowMode;
+  sourceMode: MusicSourceMode;
+  playMode: MusicPlayMode;
+  localVolume: number;
+  windowPos: MusicWindowPosition | null;
+}
+
+export interface MusicTrackItem {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number;
+  uri: string;
+  source: 'folder' | 'imported';
+  folderId: string;
+  coverDataUrl: string;
+  sizeBytes: number;
+}
+
+export interface MusicFolderBinding {
+  folderId: string;
+  displayName: string;
+  itemCount: number;
+  lastScannedAt: number;
+}
+
+export interface LocalMusicPlaybackState {
+  currentTrackId: string;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+  updatedAtWallMs: number;
+  playMode: MusicPlayMode;
+  volume: number;
+  error: string;
+}
+
+export interface ExternalMusicSession {
+  packageName: string;
+  appName: string;
+  title: string;
+  artist: string;
+  coverDataUrl: string;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+  updatedAtWallMs: number;
+  canSeek: boolean;
+  canSkipNext: boolean;
+  canSkipPrev: boolean;
+}
+
+export interface ExternalMusicStatus {
+  supported: boolean;
+  permissionGranted: boolean;
+  selectedPackage: string;
+  systemVolume: number;
+  sessions: ExternalMusicSession[];
 }
 
 export interface Subject {

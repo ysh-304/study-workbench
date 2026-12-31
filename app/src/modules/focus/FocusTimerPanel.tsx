@@ -3,6 +3,7 @@ import {
   Clock,
   LockKeyhole,
   Maximize2,
+  Music2,
   Pause,
   Play,
   SlidersHorizontal,
@@ -62,6 +63,9 @@ interface FocusTimerPanelProps {
   onSubjectChange: (nextSubjectId: string) => void;
   onCustomTitleChange: (title: string) => void;
   onOpenSceneDrawer: () => void;
+  onToggleMusic: () => void;
+  isMusicPlaying: boolean;
+  isMusicOpen: boolean;
   onEnterImmersive: () => void;
   onStart: () => void;
   onPauseOrResume: () => void;
@@ -93,6 +97,9 @@ export function FocusTimerPanel({
   onSubjectChange,
   onCustomTitleChange,
   onOpenSceneDrawer,
+  onToggleMusic,
+  isMusicPlaying,
+  isMusicOpen,
   onEnterImmersive,
   onStart,
   onPauseOrResume,
@@ -130,6 +137,23 @@ export function FocusTimerPanel({
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleMusic}
+            aria-label="开关音乐播放器"
+            aria-pressed={isMusicOpen}
+            className={`wb-btn h-9 border px-3 text-xs text-white transition ${
+              isMusicOpen
+                ? 'border-sky-400/55 bg-sky-500/28 hover:bg-sky-500/38'
+                : 'border-white/20 bg-white/10 hover:bg-white/20'
+            }`}
+          >
+            <Music2 className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>音乐</span>
+            {isMusicPlaying && (
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-300" aria-hidden="true" />
+            )}
+          </button>
           <button
             type="button"
             onClick={onOpenSceneDrawer}

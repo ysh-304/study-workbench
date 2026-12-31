@@ -17,6 +17,7 @@ import {
   findLegacySeedKeysToDelete,
 } from './defaults';
 import { normalizeWallpaperSettings } from '../core/wallpapers';
+import { normalizeMusicPlayerSettings } from '../core/musicPlayer';
 
 const DB_NAME = 'study_workbench_db';
 const DB_VERSION = 1;
@@ -210,6 +211,7 @@ export async function loadWorkbenchData(): Promise<LoadedWorkbenchData> {
       ...createDefaultSettings().focusScreen,
       ...(settings.focusScreen ?? {}),
     },
+    musicPlayer: normalizeMusicPlayerSettings(settings.musicPlayer),
   };
 
   return {

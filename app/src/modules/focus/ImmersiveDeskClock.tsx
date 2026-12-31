@@ -3,6 +3,7 @@ import { ExternalLink, Minimize2, Pause, Play, Quote } from 'lucide-react';
 import { setNativeKeepScreenOn } from '../../native/focusGuardBridge';
 import type { ActiveFocusState } from '../../types/models';
 import { formatTimerSeconds } from '../../utils/dateStats';
+import { DeskClockMusicBar } from './music/DeskClockMusicBar';
 
 interface ImmersiveDeskClockProps {
   open: boolean;
@@ -103,6 +104,10 @@ export function ImmersiveDeskClock({
             ))}
           </div>
         )}
+
+        <div className="mt-6">
+          <DeskClockMusicBar />
+        </div>
       </div>
 
       <button

@@ -100,6 +100,22 @@ export function StudyBackdrop() {
   }, [appVisible, customAudioUrl, fs.ambientSound, fs.ambientVolume, fs.sceneId, isStudySurface]);
 
   useEffect(() => {
+    let resumeTimer: number | null = null;
+    const onLocalMusicStarted = () => {
+      if (resumeTimer !== null) window.clearTimeout(resumeTimer);
+      resumeTimer = window.setTimeout(() => {
+        resumeTimer = null;
+        audioEngineRef.current?.resumeIfActive();
+      }, 250);
+    };
+    window.addEventListener('swb:local-music-started', onLocalMusicStarted);
+    return () => {
+      window.removeEventListener('swb:local-music-started', onLocalMusicStarted);
+      if (resumeTimer !== null) window.clearTimeout(resumeTimer);
+    };
+  }, []);
+
+  useEffect(() => {
     return () => {
       audioEngineRef.current?.stop();
       audioEngineRef.current = null;

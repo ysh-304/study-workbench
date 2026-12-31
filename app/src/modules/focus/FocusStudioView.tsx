@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { BUILTIN_AMBIENT_SOUNDS, getSceneById } from '../../core/scenes';
 import { DEFAULT_LOCK_MOTTO } from '../../db/defaults';
 import { useFocusClock, useFocusState } from '../../context/FocusContext';
+import { useMusicPlayer } from '../../context/MusicPlayerContext';
 import {
   useStudyData,
   useThemeSettings,
@@ -19,6 +20,7 @@ import { FocusImmersiveView } from './FocusImmersiveView';
 import { FocusTimerPanel } from './FocusTimerPanel';
 import { ImmersiveDeskClock } from './ImmersiveDeskClock';
 import { LockMottoModal } from './LockMottoModal';
+import { FocusMusicWindow } from './music/FocusMusicWindow';
 import { WebLockOverlay } from './WebLockOverlay';
 
 const SceneAudioDrawer = lazy(() =>
@@ -51,6 +53,11 @@ export function FocusStudioView() {
     requestAccessibility,
   } = useFocusState();
   const { displaySec, progress } = useFocusClock();
+  const { windowMode: musicWindowMode, setWindowMode: setMusicWindowMode, isAnyMusicPlaying } =
+    useMusicPlayer();
+  const handleToggleMusic = () => {
+    setMusicWindowMode(musicWindowMode === 'hidden' ? 'expanded' : 'hidden');
+  };
 
   const [mode, setMode] = useState<FocusMode>(settings.defaultFocusMode);
   const [durationMin, setDurationMin] = useState<number>(settings.pomodoroFocusMin);
@@ -209,6 +216,9 @@ export function FocusStudioView() {
           lockMotto={lockMotto}
           allowedApps={active?.allowedApps ?? settings.focusAllowedApps}
           onOpenSceneDrawer={() => setSceneDrawerOpen(true)}
+          onToggleMusic={handleToggleMusic}
+          isMusicPlaying={isAnyMusicPlaying}
+          isMusicOpen={musicWindowMode !== 'hidden'}
           onOpenDeskClock={() => setDeskClockOpen(true)}
           onExitImmersive={() => setIsImmersive(false)}
           onStart={() => void handleStart()}
@@ -246,6 +256,9 @@ export function FocusStudioView() {
             onSubjectChange={setSubjectId}
             onCustomTitleChange={setCustomTitle}
             onOpenSceneDrawer={() => setSceneDrawerOpen(true)}
+            onToggleMusic={handleToggleMusic}
+            isMusicPlaying={isAnyMusicPlaying}
+            isMusicOpen={musicWindowMode !== 'hidden'}
             onEnterImmersive={() => setIsImmersive(true)}
             onStart={() => void handleStart()}
             onPauseOrResume={handlePauseOrResume}
@@ -339,6 +352,11 @@ export function FocusStudioView() {
         onReturn={dismissWebLockOverlay}
         onUnlocked={() => void finishFocus('abandoned', '锁屏密码提前解除')}
         onLaunchAllowedApp={(pkg, name) => void handleLaunchAllowedApp(pkg, name)}
+      />
+      <FocusMusicWindow
+        isImmersive={isImmersive}
+        isForceLockActive={Boolean(active?.forceLock)}
+        allowedApps={active?.allowedApps ?? settings.focusAllowedApps}
       />
     </>
   );

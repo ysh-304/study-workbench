@@ -4,6 +4,7 @@ import { ToastOverlay } from './components/common/ToastOverlay';
 import { UpdateModal } from './components/common/UpdateModal';
 import { AppShell } from './components/layout/AppShell';
 import { FocusProvider } from './context/FocusContext';
+import { MusicPlayerProvider } from './context/MusicPlayerContext';
 import { WorkbenchProvider, useStudyData, useToastActions, useUiNav } from './context/WorkbenchContext';
 import { useAppUpdater } from './hooks/useAppUpdater';
 import { DashboardView } from './modules/dashboard/DashboardView';
@@ -92,10 +93,12 @@ export function App() {
   return (
     <ErrorBoundary scopeLabel="应用根视图" reloadOnRetry>
       <WorkbenchProvider>
-        <FocusProvider>
-          <WorkbenchRouter />
-          <ToastOverlay />
-        </FocusProvider>
+        <MusicPlayerProvider>
+          <FocusProvider>
+            <WorkbenchRouter />
+            <ToastOverlay />
+          </FocusProvider>
+        </MusicPlayerProvider>
       </WorkbenchProvider>
     </ErrorBoundary>
   );

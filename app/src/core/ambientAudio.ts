@@ -202,6 +202,16 @@ export class AmbientAudioEngine {
     }
   }
 
+  /** 当原生层请求 AUDIOFOCUS_GAIN 后主动探测并恢复被 WebView 挂起的白噪音 AudioContext */
+  public resumeIfActive(): void {
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+    if (this.audioEl && this.audioEl.paused && this.currentKey.startsWith('el:')) {
+      void this.audioEl.play().catch(() => {});
+    }
+  }
+
   public stop(): void {
     if (this.audioEl) {
       try {

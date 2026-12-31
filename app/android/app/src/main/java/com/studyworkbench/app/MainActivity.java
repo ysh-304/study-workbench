@@ -19,6 +19,7 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import com.studyworkbench.app.focus.FocusGuardPlugin;
 import com.studyworkbench.app.focus.FocusGuardService;
+import com.studyworkbench.app.music.MusicPlayerPlugin;
 import com.studyworkbench.app.wallpaper.LocalMediaStreamServer;
 import com.studyworkbench.app.wallpaper.WallpaperBridgePlugin;
 
@@ -57,6 +58,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ApkUpdaterPlugin.class);
         registerPlugin(FocusGuardPlugin.class);
         registerPlugin(WallpaperBridgePlugin.class);
+        registerPlugin(MusicPlayerPlugin.class);
         super.onCreate(savedInstanceState);
 
         if (this.bridge != null) {

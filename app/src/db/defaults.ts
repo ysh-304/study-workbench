@@ -8,6 +8,7 @@ import type {
   Subject,
 } from '../types/models';
 import { DEFAULT_WALLPAPER_SETTINGS } from '../core/wallpapers';
+import { DEFAULT_MUSIC_PLAYER_SETTINGS } from '../core/musicPlayer';
 
 export const CURRENT_SCHEMA_VERSION = 2;
 
@@ -105,6 +106,7 @@ export function createDefaultSettings(now = Date.now()): AppSettings {
     leaveGraceSec: 15,
     soundEnabled: true,
     vibrateEnabled: true,
+    musicPlayer: { ...DEFAULT_MUSIC_PLAYER_SETTINGS },
     updatedAt: now,
   };
 }
