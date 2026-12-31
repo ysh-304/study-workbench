@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { runWebViewRangeSelfTest, type RangeSelfTestResult } from '../core/mediaProbe';
 import type {
   CrashDiagnosticsReport,
   FolderWallpaperItem,
@@ -54,6 +55,27 @@ export interface WallpaperStorageStatsResponse {
   cacheCount: number;
 }
 
+export interface MediaStreamConfigResponse {
+  selftestUrl: string;
+  rangePreSeekMode: boolean;
+  selftestCompleted: boolean;
+  selftestSummary: string;
+}
+
+export interface WallpaperCompatProbeResult {
+  id: string;
+  found: boolean;
+  optimized: boolean;
+  compatible: boolean;
+  reason: string;
+  width: number;
+  height: number;
+  frameRate: number;
+  durationMs: number;
+  videoMime: string;
+  elapsedMs: number;
+}
+
 interface WallpaperBridgeNative {
   getSystemWallpaperStatus(): Promise<SystemWallpaperStatus>;
   setSystemWallpaperPassthrough(options: {
@@ -83,6 +105,16 @@ interface WallpaperBridgeNative {
   getWallpaperStorageStats(): Promise<WallpaperStorageStatsResponse>;
   consumeTranscodeRecovery(): Promise<TranscodeRecoveryState>;
   getCrashDiagnostics(): Promise<CrashDiagnosticsReport>;
+  getMediaStreamConfig(): Promise<MediaStreamConfigResponse>;
+  setRangePreSeekMode(options: {
+    preSeek: boolean;
+    verdict: string;
+    rawText: string;
+    httpStatus: number;
+    elapsedMs: number;
+  }): Promise<{ rangePreSeekMode: boolean; selftestSummary: string }>;
+  probeWallpaperCompat(options: { id: string }): Promise<WallpaperCompatProbeResult>;
+  probeFolderWallpaper(options: { id: string }): Promise<WallpaperCompatProbeResult>;
   addListener(
     eventName: 'transcodeProgress',
     listenerFunc: (event: TranscodeProgressEvent) => void,
@@ -102,6 +134,41 @@ export const DEFAULT_SYSTEM_WALLPAPER_STATUS: SystemWallpaperStatus = {
 
 export const isNativeWallpaperSupported = (): boolean =>
   Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+
+const probeCache = new Map<string, WallpaperCompatProbeResult>();
+const probeInFlight = new Map<string, Promise<WallpaperCompatProbeResult>>();
+let rangeSelfTestPromise: Promise<RangeSelfTestResult | null> | null = null;
+
+function makeFailOpenProbeResult(id: string, reason: string): WallpaperCompatProbeResult {
+  return {
+    id,
+    found: false,
+    optimized: false,
+    compatible: true,
+    reason,
+    width: 0,
+    height: 0,
+    frameRate: 0,
+    durationMs: 0,
+    videoMime: '',
+    elapsedMs: 0,
+  };
+}
+
+export function clearWallpaperProbeCache(id?: string): void {
+  if (!id) {
+    probeCache.clear();
+    probeInFlight.clear();
+    return;
+  }
+  const prefix = `${id}::`;
+  for (const key of Array.from(probeCache.keys())) {
+    if (key === id || key.startsWith(prefix)) probeCache.delete(key);
+  }
+  for (const key of Array.from(probeInFlight.keys())) {
+    if (key === id || key.startsWith(prefix)) probeInFlight.delete(key);
+  }
+}
 
 export const wallpaperBridge = {
   async getSystemWallpaperStatus(): Promise<SystemWallpaperStatus> {
@@ -275,6 +342,74 @@ export const wallpaperBridge = {
       };
     }
     return nativePlugin.getCrashDiagnostics();
+  },
+
+  clearWallpaperProbeCache,
+
+  initMediaRangeSelfTest(): Promise<RangeSelfTestResult | null> {
+    if (!isNativeWallpaperSupported()) return Promise.resolve(null);
+    if (rangeSelfTestPromise) return rangeSelfTestPromise;
+    rangeSelfTestPromise = (async () => {
+      try {
+        const cfg = await nativePlugin.getMediaStreamConfig();
+        if (!cfg?.selftestUrl) return null;
+        const result = await runWebViewRangeSelfTest(cfg.selftestUrl);
+        await nativePlugin
+          .setRangePreSeekMode({
+            preSeek: result.needsPreSeek,
+            verdict: result.verdict,
+            rawText: result.rawText,
+            httpStatus: result.httpStatus,
+            elapsedMs: result.elapsedMs,
+          })
+          .catch(() => {});
+        return result;
+      } catch {
+        return null;
+      }
+    })();
+    return rangeSelfTestPromise;
+  },
+
+  async probeWallpaperCompatCached(
+    id: string,
+    cacheKey: string,
+  ): Promise<WallpaperCompatProbeResult> {
+    if (!isNativeWallpaperSupported()) {
+      return makeFailOpenProbeResult(id, '非 Android 原生环境，跳过前置快检');
+    }
+    const key = `${id}::${cacheKey}`;
+    const hit = probeCache.get(key);
+    if (hit) return hit;
+    const existing = probeInFlight.get(key);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        const timeoutPromise = new Promise<WallpaperCompatProbeResult>((resolve) => {
+          timer = setTimeout(
+            () => resolve(makeFailOpenProbeResult(id, '前置快检超时已放行')),
+            1500,
+          );
+        });
+        const res = await Promise.race([
+          nativePlugin.probeWallpaperCompat({ id }),
+          timeoutPromise,
+        ]);
+        if (res.found) {
+          probeCache.set(key, res);
+        }
+        return res;
+      } catch {
+        return makeFailOpenProbeResult(id, '前置快检异常已放行');
+      } finally {
+        if (timer) clearTimeout(timer);
+        probeInFlight.delete(key);
+      }
+    })();
+    probeInFlight.set(key, promise);
+    return promise;
   },
 
   addTranscodeProgressListener(

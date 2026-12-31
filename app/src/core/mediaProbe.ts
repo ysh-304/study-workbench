@@ -24,15 +24,109 @@ export interface StreamRangeProbeResult {
   probedAt: number;
 }
 
+export type RangeSelfTestVerdict = 'auto-skip' | 'no-auto-skip' | 'inconclusive' | 'error';
+
+export interface RangeSelfTestResult {
+  url: string;
+  verdict: RangeSelfTestVerdict;
+  needsPreSeek: boolean;
+  httpStatus: number;
+  rawText: string;
+  elapsedMs: number;
+  error: string;
+  probedAt: number;
+}
+
 export interface LastVideoProbeRecord {
   title: string;
+  kind?: 'media-error' | 'preprobe-incompatible' | 'stall-timeout';
   mediaErrorCode: number;
   mediaErrorLabel: string;
+  preProbeReason?: string;
+  preProbeElapsedMs?: number;
   codecs: CodecSupportReport;
   stream: StreamRangeProbeResult | null;
 }
 
 let lastVideoProbe: LastVideoProbeRecord | null = null;
+let lastRangeSelfTest: RangeSelfTestResult | null = null;
+
+export function classifyRangeSelfTestResponse(
+  status: number,
+  bodyText: string,
+): { verdict: RangeSelfTestVerdict; needsPreSeek: boolean } {
+  if (status !== 206 && status !== 200) {
+    return { verdict: 'inconclusive', needsPreSeek: false };
+  }
+  if (bodyText === '4567') {
+    return { verdict: 'auto-skip', needsPreSeek: false };
+  }
+  if (bodyText === '0123' || (bodyText.startsWith('0123') && bodyText.length <= 16)) {
+    return { verdict: 'no-auto-skip', needsPreSeek: true };
+  }
+  return { verdict: 'inconclusive', needsPreSeek: false };
+}
+
+export async function runWebViewRangeSelfTest(
+  selftestUrl: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<RangeSelfTestResult> {
+  const nowFn =
+    typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? () => performance.now()
+      : () => Date.now();
+  const t0 = nowFn();
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 1500) : null;
+  try {
+    const resp = await fetchImpl(selftestUrl, {
+      method: 'GET',
+      headers: { Range: 'bytes=4-7' },
+      cache: 'no-store',
+      signal: controller?.signal,
+    });
+    const rawText = await resp.text();
+    const elapsedMs = Math.max(0, Math.round(nowFn() - t0));
+    const classified = classifyRangeSelfTestResponse(resp.status, rawText);
+    const result: RangeSelfTestResult = {
+      url: selftestUrl,
+      verdict: classified.verdict,
+      needsPreSeek: classified.needsPreSeek,
+      httpStatus: resp.status,
+      rawText: rawText.slice(0, 24),
+      elapsedMs,
+      error: '',
+      probedAt: Date.now(),
+    };
+    lastRangeSelfTest = result;
+    return result;
+  } catch (err) {
+    const elapsedMs = Math.max(0, Math.round(nowFn() - t0));
+    const result: RangeSelfTestResult = {
+      url: selftestUrl,
+      verdict: 'error',
+      needsPreSeek: false,
+      httpStatus: 0,
+      rawText: '',
+      elapsedMs,
+      error: err instanceof Error ? err.message : String(err),
+      probedAt: Date.now(),
+    };
+    lastRangeSelfTest = result;
+    return result;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export function getLastRangeSelfTest(): RangeSelfTestResult | null {
+  return lastRangeSelfTest;
+}
+
+export function resetMediaProbeStateForTests(): void {
+  lastVideoProbe = null;
+  lastRangeSelfTest = null;
+}
 
 function canPlay(video: HTMLVideoElement | null, mime: string): string {
   if (!video || typeof video.canPlayType !== 'function') return 'unavailable';
@@ -181,10 +275,31 @@ export function formatFrontendProbeSection(): string {
     `canPlayType WebM VP9       (vp9): ${codecs.webmVp9}`,
     `推荐转码目标: ${codecs.recommendedFormat.toUpperCase()}`,
   ];
+  if (lastRangeSelfTest) {
+    if (lastRangeSelfTest.error) {
+      lines.push(
+        `Range 内核自检: ERROR (${lastRangeSelfTest.elapsedMs}ms) ${lastRangeSelfTest.error} -> 保持 0-offset 模式`,
+      );
+    } else {
+      lines.push(
+        `Range 内核自检: ${lastRangeSelfTest.verdict} | HTTP=${lastRangeSelfTest.httpStatus} | body="${lastRangeSelfTest.rawText}" (${lastRangeSelfTest.elapsedMs}ms) -> ${lastRangeSelfTest.needsPreSeek ? '切换 pre-seek' : '保持 0-offset'}`,
+      );
+    }
+  } else {
+    lines.push('Range 内核自检: （尚未执行）');
+  }
   if (lastVideoProbe) {
+    const kindTag = lastVideoProbe.kind ? ` [${lastVideoProbe.kind}]` : '';
     lines.push(
-      `最近视频报错: 「${lastVideoProbe.title}」 ${lastVideoProbe.mediaErrorLabel} (code=${lastVideoProbe.mediaErrorCode})`,
+      `最近视频报错: 「${lastVideoProbe.title}」${kindTag} ${lastVideoProbe.mediaErrorLabel} (code=${lastVideoProbe.mediaErrorCode})`,
     );
+    if (lastVideoProbe.preProbeReason) {
+      const elapsedPart =
+        typeof lastVideoProbe.preProbeElapsedMs === 'number'
+          ? ` (${lastVideoProbe.preProbeElapsedMs}ms)`
+          : '';
+      lines.push(`前置快检原因: ${lastVideoProbe.preProbeReason}${elapsedPart}`);
+    }
     const s = lastVideoProbe.stream;
     if (s) {
       if (s.error) {

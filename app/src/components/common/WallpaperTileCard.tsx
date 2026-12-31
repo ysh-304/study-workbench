@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Image as ImageIcon, Trash2, Video } from 'lucide-react';
+import { TRANSPARENT_VIDEO_POSTER } from '../../core/videoBackdropGuard';
 
 export interface WallpaperTileCardProps {
   title: string;
@@ -37,6 +38,16 @@ export function WallpaperTileCard({
 }: WallpaperTileCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const [vidFailed, setVidFailed] = useState(false);
+  const [vidReady, setVidReady] = useState(false);
+
+  useEffect(() => {
+    setVidFailed(false);
+    setVidReady(false);
+  }, [videoUrl]);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [imageUrl]);
 
   const showImage = Boolean(imageUrl && !imgFailed);
   const showVideo = Boolean(!showImage && videoUrl && !vidFailed);
@@ -70,10 +81,12 @@ export function WallpaperTileCard({
         {showVideo && (
           <video
             src={videoUrl ?? ''}
+            poster={TRANSPARENT_VIDEO_POSTER}
             muted
             playsInline
             preload="metadata"
             onLoadedData={(e) => {
+              setVidReady(true);
               const el = e.currentTarget;
               try {
                 if (el.currentTime === 0 && Number.isFinite(el.duration) && el.duration > 0.2) {
@@ -85,7 +98,9 @@ export function WallpaperTileCard({
               }
             }}
             onError={() => setVidFailed(true)}
-            className="absolute inset-0 h-full w-full object-cover"
+            className={`wb-bg-video absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${
+              vidReady ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         )}
 

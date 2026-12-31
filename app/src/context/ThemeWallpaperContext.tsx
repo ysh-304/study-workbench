@@ -201,6 +201,7 @@ export function ThemeWallpaperProvider({
         wallpaperBridge.listFolderWallpapers(),
         wallpaperBridge.listNativeWallpapers(),
         wallpaperBridge.consumeTranscodeRecovery(),
+        wallpaperBridge.initMediaRangeSelfTest(),
       ]);
       if (!alive) return;
       setSystemWallpaperStatus(status);
@@ -477,6 +478,7 @@ export function ThemeWallpaperProvider({
       if (!isNativeWallpaperSupported()) return null;
       try {
         const res = await wallpaperBridge.transcodeFolderWallpaper(id, options);
+        wallpaperBridge.clearWallpaperProbeCache(id);
         setFolderWallpapers((prev) =>
           prev.map((item) =>
             item.id === id
@@ -547,6 +549,7 @@ export function ThemeWallpaperProvider({
     try {
       const res = await wallpaperBridge.pickWallpaperFolder();
       if (res.cancelled) return;
+      wallpaperBridge.clearWallpaperProbeCache();
       setFolderBindings(res.bindings);
       setFolderWallpapers(res.items);
       const added = res.bindings.find((b) => b.folderId === res.addedFolderId);
@@ -568,6 +571,7 @@ export function ThemeWallpaperProvider({
     setFolderLoading(true);
     try {
       const res = await wallpaperBridge.refreshWallpaperFolders();
+      wallpaperBridge.clearWallpaperProbeCache();
       setFolderBindings(res.bindings);
       setFolderWallpapers(res.items);
       pushToast(`已刷新壁纸目录，共 ${res.items.length} 项媒体`, 'success');

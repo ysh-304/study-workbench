@@ -424,6 +424,19 @@ html.wb-glass .wb-hero-card {
   will-change: transform;
 }
 
+/* 彻底隐藏 Android WebView 背景视频默认覆盖的巨大黑色播放按钮控件 */
+.wb-bg-video::-webkit-media-controls,
+.wb-bg-video::-webkit-media-controls-enclosure,
+.wb-bg-video::-webkit-media-controls-panel,
+.wb-bg-video::-webkit-media-controls-overlay-play-button,
+.wb-bg-video::-webkit-media-controls-start-playback-button,
+.wb-bg-video::-webkit-media-controls-play-button {
+  display: none !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  -webkit-appearance: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .wb-aurora-drift {
     animation: none;

@@ -273,6 +273,7 @@ export type ActiveBackdropState =
   | {
       kind: 'video';
       url: string;
+      thumbUrl?: string | null;
       dim: number;
       title: string;
       origin: 'native' | 'folder' | 'local-blob';
@@ -321,6 +322,7 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
           return {
             kind: 'video',
             url: nativeItem.mediaUrl,
+            thumbUrl: nativeItem.thumbUrl ?? null,
             dim: focusOverlayDim,
             title: nativeItem.title,
             origin: 'native',
@@ -346,6 +348,7 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
           return {
             kind: 'video',
             url,
+            thumbUrl: blob.thumbDataUrl ?? null,
             dim: focusOverlayDim,
             title: blob.name,
             origin: 'local-blob',
@@ -395,6 +398,7 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
           return {
             kind: 'video',
             url: nativeItem.mediaUrl,
+            thumbUrl: nativeItem.thumbUrl ?? null,
             dim: globalWallpaper.backdropDim,
             title: nativeItem.title,
             origin: 'native',
@@ -418,6 +422,7 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
           return {
             kind: 'video',
             url,
+            thumbUrl: blob.thumbDataUrl ?? null,
             dim: globalWallpaper.backdropDim,
             title: blob.name,
             origin: 'local-blob',
@@ -443,6 +448,7 @@ export function resolveActiveBackdrop(input: ResolveActiveBackdropInput): Active
           return {
             kind: 'video',
             url: entry.mediaUrl,
+            thumbUrl: entry.thumbUrl ?? null,
             dim: globalWallpaper.backdropDim,
             title: entry.title,
             origin: 'folder',

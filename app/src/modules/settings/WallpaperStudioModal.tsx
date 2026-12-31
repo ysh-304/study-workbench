@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -22,9 +23,17 @@ import {
   inferWallpaperMediaKind,
 } from '../../core/wallpapers';
 import { useFocusState } from '../../context/FocusContext';
-import { useThemeWallpaper, useTranscodeProgress } from '../../context/WorkbenchContext';
-import { isNativeWallpaperSupported } from '../../native/wallpaperBridge';
-import type { WallpaperCatalogTab } from '../../types/models';
+import {
+  useThemeWallpaper,
+  useToastActions,
+  useTranscodeProgress,
+} from '../../context/WorkbenchContext';
+import {
+  isNativeWallpaperSupported,
+  wallpaperBridge,
+  type WallpaperCompatProbeResult,
+} from '../../native/wallpaperBridge';
+import type { TranscodeTargetFormat, WallpaperCatalogTab } from '../../types/models';
 import { formatBytes } from '../../utils/dateStats';
 import { ModalDialog } from '../../components/common/ModalDialog';
 import { WallpaperTileCard } from '../../components/common/WallpaperTileCard';
@@ -60,6 +69,7 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
     selectGlobalWallpaper,
     importNativeWallpaper,
     deleteNativeWallpaper,
+    transcodeFolderWallpaper,
     cancelTranscode,
     importMediaFile,
     deleteMediaBlob,
@@ -70,12 +80,18 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
     openLiveWallpaperChooser,
   } = useThemeWallpaper();
   const transcodeProgress = useTranscodeProgress();
+  const { pushToast } = useToastActions();
   const { isForceLockActive } = useFocusState();
   const nativeSupported = isNativeWallpaperSupported();
 
   const [tab, setTab] = useState<WallpaperCatalogTab>('all');
   const [query, setQuery] = useState('');
   const [romHelpOpen, setRomHelpOpen] = useState(false);
+  const [modalProbeAlert, setModalProbeAlert] = useState<{
+    id: string;
+    title: string;
+    result: WallpaperCompatProbeResult;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -92,6 +108,52 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
       transcodeProgress.phase !== 'cancelled' &&
       transcodeProgress.phase !== 'error',
   );
+
+  // 弹窗位于 Top-Layer（高于 StudyBackdrop 浮卡），复用去重缓存同步提示不兼容视频
+  useEffect(() => {
+    if (!open || !nativeSupported || wp.source !== 'folder') {
+      setModalProbeAlert(null);
+      return;
+    }
+    const selected = folderWallpapers.find((item) => item.id === wp.selectedId);
+    if (!selected || selected.mediaKind !== 'video' || selected.optimized) {
+      setModalProbeAlert(null);
+      return;
+    }
+    let alive = true;
+    void wallpaperBridge.probeWallpaperCompatCached(selected.id, selected.mediaUrl).then((res) => {
+      if (!alive) return;
+      if (res.found && !res.compatible) {
+        setModalProbeAlert({ id: selected.id, title: selected.title, result: res });
+      } else {
+        setModalProbeAlert(null);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [folderWallpapers, nativeSupported, open, wp.selectedId, wp.source]);
+
+  const handleModalRepair = (targetFormat: TranscodeTargetFormat) => {
+    if (!modalProbeAlert) return;
+    const target = modalProbeAlert;
+    setModalProbeAlert(null);
+    pushToast(
+      targetFormat === 'webm'
+        ? `正在独立进程将「${target.title}」转为 WebM (VP8)…`
+        : `正在启动独立进程修复「${target.title}」…`,
+      'info',
+    );
+    void transcodeFolderWallpaper(target.id, {
+      force: targetFormat === 'webm',
+      targetFormat,
+    }).then((repaired) => {
+      if (repaired) {
+        const fmtTag = (repaired.format ?? targetFormat).toUpperCase();
+        pushToast(`「${target.title}」已完成 ${fmtTag} 转码修复并刷新`, 'success');
+      }
+    });
+  };
 
   const localWallpapers = useMemo(
     () =>
@@ -267,6 +329,42 @@ export function WallpaperStudioModal({ open, onClose }: WallpaperStudioModalProp
             })}
           </div>
         </div>
+
+        {/* 内联前置快检不兼容提示（因原生 <dialog> 层级高于背景浮卡） */}
+        {!transcodeActive && modalProbeAlert && (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" aria-hidden="true" />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="font-bold text-txt">
+                  「{modalProbeAlert.title}」需转码优化（快检 {modalProbeAlert.result.elapsedMs}ms）
+                </div>
+                <div className="text-[11px] leading-relaxed text-txt-secondary">
+                  {modalProbeAlert.result.reason}
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => handleModalRepair('mp4')}
+                className="wb-btn wb-btn-primary h-7 px-3 text-[11px]"
+              >
+                转码修复
+              </button>
+              <button
+                type="button"
+                onClick={() => handleModalRepair('webm')}
+                className="wb-btn wb-btn-outline h-7 px-3 text-[11px]"
+              >
+                转为 WebM
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 内联转码进度条（Android FFmpeg 自动探测/转码时可见并可随时取消） */}
         {transcodeActive && transcodeProgress && (

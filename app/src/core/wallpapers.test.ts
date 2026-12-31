@@ -136,6 +136,7 @@ describe('wallpaper core helpers', () => {
     ).toEqual({
       kind: 'video',
       url: folderVideo.mediaUrl,
+      thumbUrl: null,
       dim: 0.35,
       title: '你的名字',
       origin: 'folder',
@@ -171,6 +172,7 @@ describe('wallpaper core helpers', () => {
     ).toEqual({
       kind: 'video',
       url: nativeVideo.mediaUrl,
+      thumbUrl: nativeVideo.thumbUrl,
       dim: 0.25,
       title: nativeVideo.title,
       origin: 'native',
@@ -193,6 +195,7 @@ describe('wallpaper core helpers', () => {
     ).toEqual({
       kind: 'video',
       url: nativeVideo.mediaUrl,
+      thumbUrl: nativeVideo.thumbUrl,
       dim: 0.12,
       title: nativeVideo.title,
       origin: 'native',

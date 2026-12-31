@@ -14,6 +14,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 
 import androidx.activity.result.ActivityResult;
@@ -74,6 +75,11 @@ public class WallpaperBridgePlugin extends Plugin {
     });
     private final ExecutorService importExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "swb-wp-import");
+        t.setDaemon(true);
+        return t;
+    });
+    private final ExecutorService probeExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "swb-wp-probe");
         t.setDaemon(true);
         return t;
     });
@@ -314,6 +320,172 @@ public class WallpaperBridgePlugin extends Plugin {
                 call.reject(safeThrowableMsg(t, "读取诊断日志失败"));
             }
         });
+    }
+
+    @PluginMethod
+    public void getMediaStreamConfig(PluginCall call) {
+        ensureCoreComponents();
+        JSObject ret = new JSObject();
+        ret.put("selftestUrl", streamServer.buildSelftestUrl());
+        ret.put("rangePreSeekMode", streamServer.isRangePreSeekMode());
+        ret.put("selftestCompleted", streamServer.isSelftestCompleted());
+        ret.put("selftestSummary", streamServer.getSelftestSummary());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setRangePreSeekMode(PluginCall call) {
+        ensureCoreComponents();
+        boolean preSeek = Boolean.TRUE.equals(call.getBoolean("preSeek", false));
+        String verdict = call.getString("verdict", "");
+        String rawText = call.getString("rawText", "");
+        Integer statusObj = call.getInt("httpStatus", 0);
+        int httpStatus = statusObj != null ? statusObj : 0;
+        long elapsedMs = 0L;
+        Object elapsedObj = call.getData().opt("elapsedMs");
+        if (elapsedObj instanceof Number) {
+            elapsedMs = ((Number) elapsedObj).longValue();
+        }
+        streamServer.recordSelftestOutcome(preSeek, verdict, rawText, httpStatus, elapsedMs);
+        JSObject ret = new JSObject();
+        ret.put("rangePreSeekMode", streamServer.isRangePreSeekMode());
+        ret.put("selftestSummary", streamServer.getSelftestSummary());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void probeWallpaperCompat(PluginCall call) {
+        handleProbeWallpaperCompat(call);
+    }
+
+    @PluginMethod
+    public void probeFolderWallpaper(PluginCall call) {
+        handleProbeWallpaperCompat(call);
+    }
+
+    private void handleProbeWallpaperCompat(PluginCall call) {
+        ensureCoreComponents();
+        String id = call.getString("id", "");
+        if (id == null || !id.matches("^[a-z0-9_]{12,32}$")) {
+            JSObject ret = new JSObject();
+            ret.put("id", id != null ? id : "");
+            ret.put("found", false);
+            ret.put("optimized", false);
+            ret.put("compatible", true);
+            ret.put("reason", "非法壁纸 ID，已跳过快检");
+            ret.put("width", 0);
+            ret.put("height", 0);
+            ret.put("frameRate", 0);
+            ret.put("durationMs", 0);
+            ret.put("videoMime", "");
+            ret.put("elapsedMs", 0);
+            call.resolve(ret);
+            return;
+        }
+        probeExecutor.execute(() -> {
+            long t0 = SystemClock.elapsedRealtime();
+            try {
+                WallpaperFolderScanner.ScannedEntry entry = lastFolderEntries.get(id);
+                if (entry != null) {
+                    File override = streamServer.getFolderOverrideFile(id);
+                    File cached = override != null ? override : repository.getTranscodedCacheFile(id);
+                    if (cached != null) {
+                        JSObject ret = buildProbeJson(
+                            id, true, true, true, "已存在转码优化缓存",
+                            0, 0, 0f, 0L, NativeWallpaperRepository.mimeForFile(cached),
+                            SystemClock.elapsedRealtime() - t0
+                        );
+                        call.resolve(ret);
+                        return;
+                    }
+                    if (!"video".equals(entry.mediaKind)) {
+                        JSObject ret = buildProbeJson(
+                            id, true, true, true, "非视频壁纸",
+                            0, 0, 0f, 0L, entry.mimeType != null ? entry.mimeType : "",
+                            SystemClock.elapsedRealtime() - t0
+                        );
+                        call.resolve(ret);
+                        return;
+                    }
+                    String probeName = guessExtFromMime(entry.mimeType, ".mp4");
+                    VideoCompatProbe.ProbeResult res = VideoCompatProbe.probeUriFast(
+                        getContext(), entry.mediaUri, entry.sliceOffset, entry.sliceLength, probeName, true
+                    );
+                    call.resolve(buildProbeJson(
+                        id, true, false, res.compatible, res.reason,
+                        res.width, res.height, res.frameRate, res.durationMs, res.videoMime,
+                        SystemClock.elapsedRealtime() - t0
+                    ));
+                    return;
+                }
+
+                if (id.startsWith("nw_")) {
+                    NativeWallpaperRepository.NativeWallpaperRecord rec = repository.findRecord(id);
+                    if (rec != null) {
+                        if (!"video".equals(rec.mediaKind)) {
+                            call.resolve(buildProbeJson(
+                                id, true, true, true, "非视频壁纸",
+                                0, 0, 0f, 0L, rec.mimeType,
+                                SystemClock.elapsedRealtime() - t0
+                            ));
+                            return;
+                        }
+                        File mediaFile = repository.getMediaFile(rec);
+                        if (mediaFile != null && mediaFile.exists() && mediaFile.length() > 0) {
+                            VideoCompatProbe.ProbeResult res =
+                                VideoCompatProbe.probeFileFast(mediaFile, rec.fileName, true);
+                            call.resolve(buildProbeJson(
+                                id, true, rec.optimized, res.compatible, res.reason,
+                                res.width, res.height, res.frameRate, res.durationMs, res.videoMime,
+                                SystemClock.elapsedRealtime() - t0
+                            ));
+                            return;
+                        }
+                    }
+                }
+
+                call.resolve(buildProbeJson(
+                    id, false, false, true, "未找到壁纸条目，交由播放器直接尝试",
+                    0, 0, 0f, 0L, "",
+                    SystemClock.elapsedRealtime() - t0
+                ));
+            } catch (Throwable t) {
+                call.resolve(buildProbeJson(
+                    id, false, false, true,
+                    "快检异常已放行：" + safeThrowableMsg(t, "unknown"),
+                    0, 0, 0f, 0L, "",
+                    SystemClock.elapsedRealtime() - t0
+                ));
+            }
+        });
+    }
+
+    private static JSObject buildProbeJson(
+        String id,
+        boolean found,
+        boolean optimized,
+        boolean compatible,
+        String reason,
+        int width,
+        int height,
+        float frameRate,
+        long durationMs,
+        String videoMime,
+        long elapsedMs
+    ) {
+        JSObject ret = new JSObject();
+        ret.put("id", id);
+        ret.put("found", found);
+        ret.put("optimized", optimized);
+        ret.put("compatible", compatible);
+        ret.put("reason", reason != null ? reason : "");
+        ret.put("width", width);
+        ret.put("height", height);
+        ret.put("frameRate", frameRate);
+        ret.put("durationMs", durationMs);
+        ret.put("videoMime", videoMime != null ? videoMime : "");
+        ret.put("elapsedMs", Math.max(0L, elapsedMs));
+        return ret;
     }
 
     @PluginMethod
@@ -1413,6 +1585,7 @@ public class WallpaperBridgePlugin extends Plugin {
         }
         scanExecutor.shutdownNow();
         importExecutor.shutdownNow();
+        probeExecutor.shutdownNow();
         lastFolderEntries.clear();
         super.handleOnDestroy();
     }

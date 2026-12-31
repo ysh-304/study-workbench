@@ -1,12 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bytesToHexPreview,
+  classifyRangeSelfTestResponse,
   formatFrontendProbeSection,
   identifyMagicBytes,
   recordLastVideoProbe,
+  resetMediaProbeStateForTests,
+  runWebViewRangeSelfTest,
 } from './mediaProbe';
 
 describe('mediaProbe helpers', () => {
+  beforeEach(() => {
+    resetMediaProbeStateForTests();
+  });
   it('identifies MP4, WebM, Ogg, text, and empty headers accurately', () => {
     const mp4 = new Uint8Array([0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
     const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86]);
@@ -55,5 +61,52 @@ describe('mediaProbe helpers', () => {
     expect(text).toContain('HTTP=206');
     expect(text).toContain('MP4 (ftyp)');
     expect(text).toContain('MEDIA_ERR_SRC_NOT_SUPPORTED');
+  });
+
+  it('classifies Range selftest verdicts for Chromium auto-skip and pre-seek kernels', async () => {
+    expect(classifyRangeSelfTestResponse(206, '4567')).toEqual({
+      verdict: 'auto-skip',
+      needsPreSeek: false,
+    });
+    expect(classifyRangeSelfTestResponse(206, '0123')).toEqual({
+      verdict: 'no-auto-skip',
+      needsPreSeek: true,
+    });
+    expect(classifyRangeSelfTestResponse(200, '01234567')).toEqual({
+      verdict: 'no-auto-skip',
+      needsPreSeek: true,
+    });
+    expect(classifyRangeSelfTestResponse(500, 'error')).toEqual({
+      verdict: 'inconclusive',
+      needsPreSeek: false,
+    });
+
+    const autoSkipFetch = vi.fn(async () => new Response('4567', { status: 206 })) as unknown as typeof fetch;
+    const r1 = await runWebViewRangeSelfTest(
+      'https://localhost/__swb_media__/selftest?token=t',
+      autoSkipFetch,
+    );
+    expect(r1.verdict).toBe('auto-skip');
+    expect(r1.needsPreSeek).toBe(false);
+    expect(formatFrontendProbeSection()).toContain('Range 内核自检: auto-skip');
+
+    const noSkipFetch = vi.fn(async () => new Response('0123', { status: 206 })) as unknown as typeof fetch;
+    const r2 = await runWebViewRangeSelfTest(
+      'https://localhost/__swb_media__/selftest?token=t',
+      noSkipFetch,
+    );
+    expect(r2.verdict).toBe('no-auto-skip');
+    expect(r2.needsPreSeek).toBe(true);
+    expect(formatFrontendProbeSection()).toContain('切换 pre-seek');
+
+    const failingFetch = vi.fn(async () => {
+      throw new Error('network down');
+    }) as unknown as typeof fetch;
+    const r3 = await runWebViewRangeSelfTest(
+      'https://localhost/__swb_media__/selftest?token=t',
+      failingFetch,
+    );
+    expect(r3.verdict).toBe('error');
+    expect(r3.needsPreSeek).toBe(false);
   });
 });

@@ -18,11 +18,25 @@ import {
   useToastActions,
   useTranscodeProgress,
 } from '../../context/WorkbenchContext';
-import { isNativeWallpaperSupported } from '../../native/wallpaperBridge';
+import {
+  TRANSPARENT_VIDEO_POSTER,
+  VIDEO_STALL_EXTENDED_TIMEOUT_MS,
+  VIDEO_STALL_TIMEOUT_MS,
+  computeVideoElementVisibility,
+  createStallWatchdog,
+  shouldPreProbeVideo,
+  type PreProbeStatus,
+} from '../../core/videoBackdropGuard';
+import {
+  isNativeWallpaperSupported,
+  wallpaperBridge,
+  type WallpaperCompatProbeResult,
+} from '../../native/wallpaperBridge';
 import type { TranscodeTargetFormat } from '../../types/models';
 import { AmbientParticles } from './AmbientParticles';
 
 interface VideoErrorState {
+  kind: 'media-error' | 'preprobe-incompatible' | 'stall-timeout';
   url: string;
   assetId: string;
   title: string;
@@ -34,6 +48,7 @@ interface VideoErrorState {
   canRepair: boolean;
   codecs: CodecSupportReport;
   streamProbe: StreamRangeProbeResult | null;
+  probeResult?: WallpaperCompatProbeResult | null;
 }
 
 /** 独立订阅转码进度的轻量浮条，确保进度高频刷新不会触发 StudyBackdrop <video> 重渲染 */
@@ -108,9 +123,22 @@ export function StudyBackdrop() {
     () => (typeof document === 'undefined' ? true : !document.hidden),
   );
   const [videoError, setVideoError] = useState<VideoErrorState | null>(null);
+  const [videoReadyUrl, setVideoReadyUrl] = useState<string | null>(null);
+  const [hardFailedUrl, setHardFailedUrl] = useState<string | null>(null);
+  const [thumbFailedUrl, setThumbFailedUrl] = useState<string | null>(null);
+  const [preProbeState, setPreProbeState] = useState<{
+    url: string;
+    status: 'probing' | 'compatible' | 'incompatible';
+    result: WallpaperCompatProbeResult | null;
+  } | null>(null);
+  const [stallWaitNonce, setStallWaitNonce] = useState(0);
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoReadyUrlRef = useRef<string | null>(null);
   const audioEngineRef = useRef<AmbientAudioEngine | null>(null);
   const dismissedUrlsRef = useRef<Set<string>>(new Set());
+  const prevVideoUrlRef = useRef<string | null>(null);
+  const stallExtendedUrlRef = useRef<string | null>(null);
 
   const backdrop = useMemo(
     () =>
@@ -184,10 +212,121 @@ export function StudyBackdrop() {
   }, []);
 
   const activeVideoUrl = backdrop.kind === 'video' ? backdrop.url : null;
+  const activeVideoOrigin = backdrop.kind === 'video' ? backdrop.origin : null;
+  const activeVideoId = backdrop.kind === 'video' ? backdrop.assetId : null;
+  const activeVideoTitle = backdrop.kind === 'video' ? backdrop.title : '';
+  const activeVideoOptimized = backdrop.kind === 'video' ? backdrop.optimized : false;
+  const activeVideoThumbUrl = backdrop.kind === 'video' ? backdrop.thumbUrl ?? null : null;
+
+  const nativeSupported = isNativeWallpaperSupported();
+  const needsPreProbe =
+    backdrop.kind === 'video' &&
+    shouldPreProbeVideo({
+      nativeSupported,
+      origin: backdrop.origin,
+      optimized: backdrop.optimized,
+    });
+
+  // 首帧同步守卫：需快检且尚未返回时立即视为 probing，避免先挂载 <video>
+  const effectivePreProbeStatus: PreProbeStatus =
+    backdrop.kind !== 'video'
+      ? 'idle'
+      : !needsPreProbe
+        ? 'compatible'
+        : preProbeState?.url === backdrop.url
+          ? preProbeState.status
+          : 'probing';
+
+  const hardFailed = activeVideoUrl !== null && hardFailedUrl === activeVideoUrl;
+  const isVideoReady = activeVideoUrl !== null && videoReadyUrl === activeVideoUrl;
+  const hasErrorCard = activeVideoUrl !== null && videoError?.url === activeVideoUrl;
+
+  const visibility = computeVideoElementVisibility({
+    preProbeStatus: effectivePreProbeStatus,
+    hardFailed,
+    ready: isVideoReady,
+    hasErrorCard,
+  });
+
+  useEffect(() => {
+    if (prevVideoUrlRef.current && prevVideoUrlRef.current !== activeVideoUrl) {
+      dismissedUrlsRef.current.delete(prevVideoUrlRef.current);
+    }
+    prevVideoUrlRef.current = activeVideoUrl;
+    videoReadyUrlRef.current = null;
+    setVideoReadyUrl(null);
+    setHardFailedUrl(null);
+    setThumbFailedUrl(null);
+    setVideoError(null);
+    stallExtendedUrlRef.current = null;
+  }, [activeVideoUrl]);
+
+  // 前置 0.1s 快检（仅针对未优化文件夹视频）：明确不兼容时立即弹窗，不再喂给 <video>
+  useEffect(() => {
+    if (!activeVideoUrl || !activeVideoId || !activeVideoOrigin || !needsPreProbe) {
+      return;
+    }
+    let alive = true;
+    const targetUrl = activeVideoUrl;
+    const targetId = activeVideoId;
+    const targetTitle = activeVideoTitle;
+    const targetOrigin = activeVideoOrigin;
+
+    setPreProbeState({ url: targetUrl, status: 'probing', result: null });
+    void wallpaperBridge.probeWallpaperCompatCached(targetId, targetUrl).then((res) => {
+      if (!alive) return;
+      if (res.found && !res.compatible) {
+        setPreProbeState({ url: targetUrl, status: 'incompatible', result: res });
+        setHardFailedUrl(targetUrl);
+        if (dismissedUrlsRef.current.has(targetUrl)) return;
+        const codecs = probeWebViewCodecSupport();
+        const reason = res.reason || '检测到编码或封装不受 WebView 兼容，需转码优化';
+        recordLastVideoProbe({
+          title: targetTitle,
+          kind: 'preprobe-incompatible',
+          mediaErrorCode: 0,
+          mediaErrorLabel: 'PRE_PROBE_INCOMPATIBLE',
+          preProbeReason: reason,
+          preProbeElapsedMs: res.elapsedMs,
+          codecs,
+          stream: null,
+        });
+        setVideoError({
+          kind: 'preprobe-incompatible',
+          url: targetUrl,
+          assetId: targetId,
+          title: targetTitle,
+          origin: targetOrigin,
+          optimized: activeVideoOptimized,
+          label: res.videoMime || '需转码优化',
+          code: 0,
+          detail: reason,
+          canRepair: nativeSupported && (targetOrigin === 'folder' || targetOrigin === 'native'),
+          codecs,
+          streamProbe: null,
+          probeResult: res,
+        });
+      } else {
+        setPreProbeState({ url: targetUrl, status: 'compatible', result: res });
+      }
+    });
+
+    return () => {
+      alive = false;
+    };
+  }, [
+    activeVideoId,
+    activeVideoOptimized,
+    activeVideoOrigin,
+    activeVideoTitle,
+    activeVideoUrl,
+    nativeSupported,
+    needsPreProbe,
+  ]);
 
   useEffect(() => {
     const el = videoRef.current;
-    if (!el || !activeVideoUrl) return;
+    if (!el || !activeVideoUrl || !visibility.shouldMountVideo) return;
     el.muted = true;
     el.playsInline = true;
     if (visible && appVisible) {
@@ -195,24 +334,126 @@ export function StudyBackdrop() {
     } else {
       el.pause();
     }
-  }, [activeVideoUrl, appVisible, visible]);
+  }, [activeVideoUrl, appVisible, visibility.shouldMountVideo, visible]);
 
+  // 3 秒加载超时守卫（Stall Watchdog）：避免未知问题干等十几秒无反馈
   useEffect(() => {
-    setVideoError(null);
-  }, [activeVideoUrl]);
+    if (
+      !activeVideoUrl ||
+      !activeVideoId ||
+      !activeVideoOrigin ||
+      !visible ||
+      !appVisible ||
+      effectivePreProbeStatus !== 'compatible' ||
+      hardFailed ||
+      isVideoReady ||
+      hasErrorCard ||
+      dismissedUrlsRef.current.has(activeVideoUrl)
+    ) {
+      return;
+    }
+
+    const targetUrl = activeVideoUrl;
+    const targetId = activeVideoId;
+    const targetTitle = activeVideoTitle;
+    const targetOrigin = activeVideoOrigin;
+    const timeoutMs =
+      stallExtendedUrlRef.current === targetUrl
+        ? VIDEO_STALL_EXTENDED_TIMEOUT_MS
+        : VIDEO_STALL_TIMEOUT_MS;
+
+    const watchdog = createStallWatchdog({
+      timeoutMs,
+      isReady: () =>
+        videoReadyUrlRef.current === targetUrl || (videoRef.current?.readyState ?? 0) >= 2,
+      onStall: () => {
+        if (dismissedUrlsRef.current.has(targetUrl)) return;
+        const codecs = probeWebViewCodecSupport();
+        const canRepair =
+          nativeSupported && (targetOrigin === 'folder' || targetOrigin === 'native');
+        const label =
+          timeoutMs === VIDEO_STALL_TIMEOUT_MS ? 'LOAD_TIMEOUT_3S' : 'LOAD_TIMEOUT_EXTENDED';
+        const sec = Math.round(timeoutMs / 1000);
+        setVideoError({
+          kind: 'stall-timeout',
+          url: targetUrl,
+          assetId: targetId,
+          title: targetTitle,
+          origin: targetOrigin,
+          optimized: activeVideoOptimized,
+          label,
+          code: 0,
+          detail: `加载超过 ${sec} 秒仍未出首帧（可能编码不兼容或容器尾部索引异常）`,
+          canRepair,
+          codecs,
+          streamProbe: null,
+        });
+        recordLastVideoProbe({
+          title: targetTitle,
+          kind: 'stall-timeout',
+          mediaErrorCode: 0,
+          mediaErrorLabel: label,
+          codecs,
+          stream: null,
+        });
+        void probeMediaStreamRange(targetUrl).then((stream) => {
+          recordLastVideoProbe({
+            title: targetTitle,
+            kind: 'stall-timeout',
+            mediaErrorCode: 0,
+            mediaErrorLabel: label,
+            codecs,
+            stream,
+          });
+          setVideoError((prev) =>
+            prev && prev.url === targetUrl && prev.kind === 'stall-timeout'
+              ? { ...prev, streamProbe: stream }
+              : prev,
+          );
+        });
+      },
+    });
+
+    return () => watchdog.cancel();
+  }, [
+    activeVideoId,
+    activeVideoOptimized,
+    activeVideoOrigin,
+    activeVideoTitle,
+    activeVideoUrl,
+    appVisible,
+    effectivePreProbeStatus,
+    hardFailed,
+    hasErrorCard,
+    isVideoReady,
+    nativeSupported,
+    stallWaitNonce,
+    visible,
+  ]);
+
+  const handleVideoReady = (url: string) => {
+    videoReadyUrlRef.current = url;
+    setVideoReadyUrl(url);
+    setVideoError((prev) =>
+      prev && prev.url === url && prev.kind === 'stall-timeout' ? null : prev,
+    );
+  };
 
   const handleVideoError = (el: HTMLVideoElement) => {
     if (backdrop.kind !== 'video') return;
-    if (dismissedUrlsRef.current.has(backdrop.url)) return;
+    const failedUrl = backdrop.url;
+    const failedTitle = backdrop.title;
+    videoReadyUrlRef.current = null;
+    setVideoReadyUrl(null);
+    setHardFailedUrl(failedUrl);
+    if (dismissedUrlsRef.current.has(failedUrl)) return;
     const errInfo = describeVideoMediaError(el.error?.code, el.error?.message);
     const codecs = probeWebViewCodecSupport();
     const canRepair =
-      isNativeWallpaperSupported() &&
-      (backdrop.origin === 'folder' || backdrop.origin === 'native');
+      nativeSupported && (backdrop.origin === 'folder' || backdrop.origin === 'native');
 
-    const failedUrl = backdrop.url;
-    const failedTitle = backdrop.title;
     setVideoError({
+      kind: 'media-error',
       url: failedUrl,
       assetId: backdrop.assetId,
       title: failedTitle,
@@ -228,6 +469,7 @@ export function StudyBackdrop() {
 
     recordLastVideoProbe({
       title: failedTitle,
+      kind: 'media-error',
       mediaErrorCode: errInfo.code,
       mediaErrorLabel: errInfo.label,
       codecs,
@@ -237,13 +479,16 @@ export function StudyBackdrop() {
     void probeMediaStreamRange(failedUrl).then((stream) => {
       recordLastVideoProbe({
         title: failedTitle,
+        kind: 'media-error',
         mediaErrorCode: errInfo.code,
         mediaErrorLabel: errInfo.label,
         codecs,
         stream,
       });
       setVideoError((prev) =>
-        prev && prev.url === failedUrl ? { ...prev, streamProbe: stream } : prev,
+        prev && prev.url === failedUrl && prev.kind === 'media-error'
+          ? { ...prev, streamProbe: stream }
+          : prev,
       );
     });
   };
@@ -252,6 +497,8 @@ export function StudyBackdrop() {
     if (!videoError) return;
     const target = videoError;
     const force = targetFormat === 'webm' || target.optimized || target.origin === 'native';
+    dismissedUrlsRef.current.delete(target.url);
+    setHardFailedUrl(null);
     setVideoError(null);
     pushToast(
       targetFormat === 'webm'
@@ -304,9 +551,17 @@ export function StudyBackdrop() {
     }
   };
 
+  const handleKeepWaiting = () => {
+    if (!videoError) return;
+    stallExtendedUrlRef.current = videoError.url;
+    setVideoError(null);
+    setStallWaitNonce((n) => n + 1);
+  };
+
   const handleDismissVideoError = () => {
     if (videoError) {
       dismissedUrlsRef.current.add(videoError.url);
+      setHardFailedUrl(videoError.url);
     }
     setVideoError(null);
   };
@@ -321,11 +576,25 @@ export function StudyBackdrop() {
           visible ? 'opacity-100' : 'opacity-0'
         }`}
       >
-        {backdrop.kind === 'video' && (
+        {backdrop.kind === 'video' &&
+          activeVideoThumbUrl &&
+          thumbFailedUrl !== activeVideoThumbUrl && (
+            <img
+              src={activeVideoThumbUrl}
+              alt=""
+              onError={() => setThumbFailedUrl(activeVideoThumbUrl)}
+              className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
+                visibility.isVideoVisible ? 'opacity-0' : 'opacity-100'
+              }`}
+            />
+          )}
+
+        {backdrop.kind === 'video' && visibility.shouldMountVideo && (
           <video
             key={backdrop.url}
             ref={videoRef}
             src={backdrop.url}
+            poster={TRANSPARENT_VIDEO_POSTER}
             muted
             loop
             playsInline
@@ -333,8 +602,12 @@ export function StudyBackdrop() {
             preload="auto"
             disablePictureInPicture
             disableRemotePlayback
+            onLoadedData={() => handleVideoReady(backdrop.url)}
+            onCanPlay={() => handleVideoReady(backdrop.url)}
             onError={(e) => handleVideoError(e.currentTarget)}
-            className="h-full w-full object-cover"
+            className={`wb-bg-video absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
+              visibility.isVideoVisible ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         )}
 
@@ -404,7 +677,13 @@ export function StudyBackdrop() {
               aria-hidden="true"
             />
             <div className="min-w-0 flex-1 space-y-1">
-              <div className="font-bold text-txt">动态壁纸无法播放</div>
+              <div className="font-bold text-txt">
+                {videoError.kind === 'preprobe-incompatible'
+                  ? '前置快检：视频需转码优化'
+                  : videoError.kind === 'stall-timeout'
+                    ? '动态壁纸加载超时'
+                    : '动态壁纸无法播放'}
+              </div>
               <div className="break-words text-[11px] leading-relaxed text-txt-secondary">
                 「{videoError.title}」{videoError.detail}
                 <span className="ml-1 inline-block rounded bg-elevated px-1.5 py-0.5 font-mono text-[10px] text-amber-600 dark:text-amber-400">
@@ -412,7 +691,18 @@ export function StudyBackdrop() {
                 </span>
               </div>
               <div className="rounded-lg bg-elevated/80 px-2 py-1.5 font-mono text-[10px] leading-snug text-txt-muted break-all">
-                {videoError.streamProbe ? (
+                {videoError.kind === 'preprobe-incompatible' && videoError.probeResult ? (
+                  <span>
+                    快检耗时 {videoError.probeResult.elapsedMs}ms
+                    {videoError.probeResult.width > 0
+                      ? ` · ${videoError.probeResult.width}×${videoError.probeResult.height}`
+                      : ''}
+                    {videoError.probeResult.frameRate > 0
+                      ? ` @ ${Math.round(videoError.probeResult.frameRate)}fps`
+                      : ''}
+                    {' · 已跳过播放器慢等待'}
+                  </span>
+                ) : videoError.streamProbe ? (
                   videoError.streamProbe.error ? (
                     <span>流探测异常: {videoError.streamProbe.error}</span>
                   ) : (
@@ -462,6 +752,15 @@ export function StudyBackdrop() {
                   转为 WebM
                 </button>
               </>
+            )}
+            {videoError.kind === 'stall-timeout' && (
+              <button
+                type="button"
+                onClick={handleKeepWaiting}
+                className="wb-btn wb-btn-outline h-8 px-3 text-xs"
+              >
+                继续等待
+              </button>
             )}
             <button
               type="button"

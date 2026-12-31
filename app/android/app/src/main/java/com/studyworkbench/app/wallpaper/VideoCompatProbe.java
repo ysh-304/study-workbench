@@ -91,15 +91,38 @@ public final class VideoCompatProbe {
     }
 
     public static ProbeResult probeFile(File file, String originalFileName) {
+        return probeFileInternal(file, originalFileName, false, true);
+    }
+
+    /** 极速探测（不启动 MediaMetadataRetriever，仅读容器头与 MediaExtractor 元数据，耗时 10~80ms） */
+    public static ProbeResult probeFileFast(File file, String originalFileName, boolean allowWebmPlayback) {
+        return probeFileInternal(file, originalFileName, allowWebmPlayback, false);
+    }
+
+    private static ProbeResult probeFileInternal(
+        File file,
+        String originalFileName,
+        boolean allowWebmPlayback,
+        boolean allowRetrieverFallback
+    ) {
         if (file == null || !file.exists() || file.length() < 32) {
             return new ProbeResult(false, "视频文件为空或损坏", 0, 0, 0L, "");
         }
-        boolean mp4Container = isMp4Header(file, originalFileName);
+        byte[] head = readFileHeader(file, 32);
+        String ext = extensionOf(originalFileName);
+        boolean mp4Container = (ext.isEmpty() || ".mp4".equals(ext) || ".m4v".equals(ext)) && hasMp4Ftyp(head, head.length);
+        boolean webmContainer = ".webm".equals(ext) && hasWebmEbml(head, head.length);
         MediaExtractor extractor = new MediaExtractor();
         try {
             extractor.setDataSource(file.getAbsolutePath());
-            long fallbackDurationMs = readDurationFromRetriever(null, null, file.getAbsolutePath(), null, 0L, -1L);
-            return inspectExtractor(extractor, mp4Container, originalFileName, fallbackDurationMs);
+            ProbeResult res = inspectExtractor(extractor, mp4Container, webmContainer, allowWebmPlayback, originalFileName, 0L);
+            if (allowRetrieverFallback && res.durationMs <= 0L && res.width > 0) {
+                long fallbackDurationMs = readDurationFromRetriever(null, null, file.getAbsolutePath(), null, 0L, -1L);
+                if (fallbackDurationMs > 0L) {
+                    return new ProbeResult(res.compatible, res.reason, res.width, res.height, res.rotation, res.frameRate, fallbackDurationMs, res.videoMime);
+                }
+            }
+            return res;
         } catch (Throwable e) {
             return new ProbeResult(false, "MediaExtractor 无法解析该视频容器", 0, 0, 0L, "");
         } finally {
@@ -118,8 +141,35 @@ public final class VideoCompatProbe {
         long sliceLength,
         String originalFileName
     ) {
-        // 先独立打开/关闭一次描述符检测 ftyp 头，避免关闭后续 MediaExtractor 正在使用的共享 FD
-        boolean mp4Container = isMp4HeaderFromUri(ctx, uri, sliceOffset, sliceLength, originalFileName);
+        return probeUriInternal(ctx, uri, sliceOffset, sliceLength, originalFileName, false, true);
+    }
+
+    /** 极速 URI 探测（不启动 MediaMetadataRetriever，仅读容器头与 MediaExtractor 元数据） */
+    public static ProbeResult probeUriFast(
+        Context ctx,
+        Uri uri,
+        long sliceOffset,
+        long sliceLength,
+        String originalFileName,
+        boolean allowWebmPlayback
+    ) {
+        return probeUriInternal(ctx, uri, sliceOffset, sliceLength, originalFileName, allowWebmPlayback, false);
+    }
+
+    private static ProbeResult probeUriInternal(
+        Context ctx,
+        Uri uri,
+        long sliceOffset,
+        long sliceLength,
+        String originalFileName,
+        boolean allowWebmPlayback,
+        boolean allowRetrieverFallback
+    ) {
+        // 先独立打开/关闭一次描述符检测容器魔数，避免关闭后续 MediaExtractor 正在使用的共享 FD
+        byte[] head = readUriHeader(ctx, uri, sliceOffset, sliceLength, 32);
+        String ext = extensionOf(originalFileName);
+        boolean mp4Container = (ext.isEmpty() || ".mp4".equals(ext) || ".m4v".equals(ext)) && hasMp4Ftyp(head, head.length);
+        boolean webmContainer = ".webm".equals(ext) && hasWebmEbml(head, head.length);
         try (AssetFileDescriptor afd = ctx.getContentResolver().openAssetFileDescriptor(uri, "r")) {
             if (afd == null) {
                 return new ProbeResult(false, "无法打开媒体描述符", 0, 0, 0L, "");
@@ -134,8 +184,14 @@ public final class VideoCompatProbe {
                 } else {
                     extractor.setDataSource(ctx, uri, null);
                 }
-                long fallbackDurationMs = readDurationFromRetriever(ctx, uri, null, afd, start, len);
-                return inspectExtractor(extractor, mp4Container, originalFileName, fallbackDurationMs);
+                ProbeResult res = inspectExtractor(extractor, mp4Container, webmContainer, allowWebmPlayback, originalFileName, 0L);
+                if (allowRetrieverFallback && res.durationMs <= 0L && res.width > 0) {
+                    long fallbackDurationMs = readDurationFromRetriever(ctx, uri, null, afd, start, len);
+                    if (fallbackDurationMs > 0L) {
+                        return new ProbeResult(res.compatible, res.reason, res.width, res.height, res.rotation, res.frameRate, fallbackDurationMs, res.videoMime);
+                    }
+                }
+                return res;
             } finally {
                 try {
                     extractor.release();
@@ -144,13 +200,15 @@ public final class VideoCompatProbe {
                 }
             }
         } catch (Throwable e) {
-            return new ProbeResult(false, "视频格式暂不被系统原生解析器识别，需转码", 0, 0, 0L, "");
+            return new ProbeResult(false, "视频格式暂不被系统原生解析器识别，需转码优化", 0, 0, 0L, "");
         }
     }
 
     private static ProbeResult inspectExtractor(
         MediaExtractor extractor,
         boolean isMp4Container,
+        boolean isWebmContainer,
+        boolean allowWebmPlayback,
         String originalFileName,
         long fallbackDurationMs
     ) {
@@ -168,7 +226,8 @@ public final class VideoCompatProbe {
         float frameRate = 0f;
         long durationMs = fallbackDurationMs;
         boolean hasVideo = false;
-        String badAudioMime = null;
+        String badMp4AudioMime = null;
+        String badWebmAudioMime = null;
 
         for (int i = 0; i < trackCount; i++) {
             MediaFormat fmt = extractor.getTrackFormat(i);
@@ -202,7 +261,10 @@ public final class VideoCompatProbe {
                 }
             } else if (lower.startsWith("audio/")) {
                 if (!"audio/mp4a-latm".equals(lower)) {
-                    badAudioMime = lower;
+                    badMp4AudioMime = lower;
+                }
+                if (!"audio/opus".equals(lower) && !"audio/vorbis".equals(lower)) {
+                    badWebmAudioMime = lower;
                 }
             }
         }
@@ -211,20 +273,56 @@ public final class VideoCompatProbe {
             return new ProbeResult(false, "不包含视频轨道", 0, 0, rotation, frameRate, durationMs, "");
         }
 
+        // 仅前置播放快检允许直接放行合规 WebM（VP8/VP9）；导入仓库路径保持严格 MP4 契约
+        if (allowWebmPlayback && isWebmContainer) {
+            if (!"video/x-vnd.on2.vp8".equals(videoMime) && !"video/x-vnd.on2.vp9".equals(videoMime)) {
+                return new ProbeResult(false, "WebM 视频编码为 " + videoMime + "，需转码优化", width, height, rotation, frameRate, durationMs, videoMime);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                if (colorTransfer == MediaFormat.COLOR_TRANSFER_ST2084
+                    || colorTransfer == MediaFormat.COLOR_TRANSFER_HLG) {
+                    return new ProbeResult(false, "HDR 色彩空间，需转为 8-bit SDR", width, height, rotation, frameRate, durationMs, videoMime);
+                }
+            }
+            if (width <= 0 || height <= 0 || (width % 2 != 0) || (height % 2 != 0)) {
+                return new ProbeResult(false, "分辨率无效或为奇数 (" + width + "x" + height + ")", width, height, rotation, frameRate, durationMs, videoMime);
+            }
+            if (Math.max(width, height) > MAX_SAFE_DIM) {
+                return new ProbeResult(false, "分辨率超过 1080p 安全上限 (" + width + "x" + height + ")", width, height, rotation, frameRate, durationMs, videoMime);
+            }
+            if (frameRate > MAX_SAFE_FPS) {
+                return new ProbeResult(false, "帧率过高 (" + Math.round(frameRate) + "fps)", width, height, rotation, frameRate, durationMs, videoMime);
+            }
+            if (badWebmAudioMime != null) {
+                return new ProbeResult(false, "含不兼容音轨 (" + badWebmAudioMime + ")，需转码优化", width, height, rotation, frameRate, durationMs, videoMime);
+            }
+            return new ProbeResult(true, "符合 WebView WebM 直接播放标准", width, height, rotation, frameRate, durationMs, videoMime);
+        }
+
         if (!isMp4Container) {
             String ext = extensionOf(originalFileName);
-            return new ProbeResult(false, "非标准 MP4 容器（" + (ext.isEmpty() ? "未知封装" : ext) + "）", width, height, rotation, frameRate, durationMs, videoMime);
+            return new ProbeResult(false, "非标准 MP4 容器（" + (ext.isEmpty() ? "未知封装" : ext) + "），需转码优化", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
         if (!"video/avc".equals(videoMime)) {
-            return new ProbeResult(false, "编码为 " + videoMime + "，需转码为 H.264", width, height, rotation, frameRate, durationMs, videoMime);
+            String msg;
+            if ("video/hevc".equals(videoMime)) {
+                msg = "HEVC/H.265 编码（video/hevc），需转码优化";
+            } else if ("video/av01".equals(videoMime)) {
+                msg = "AV1 编码（video/av01），需转码优化";
+            } else {
+                msg = "编码为 " + videoMime + "，需转码优化";
+            }
+            return new ProbeResult(false, msg, width, height, rotation, frameRate, durationMs, videoMime);
         }
 
         // 排除 10-bit / 4:2:2 / 4:4:4
-        if (profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10
-            || profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh422
+        if (profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh10) {
+            return new ProbeResult(false, "H.264 10-bit（High10）编码，需转码优化", width, height, rotation, frameRate, durationMs, videoMime);
+        }
+        if (profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh422
             || profile == MediaCodecInfo.CodecProfileLevel.AVCProfileHigh444) {
-            return new ProbeResult(false, "高色深/非 4:2:0 H.264 Profile (" + profile + ")", width, height, rotation, frameRate, durationMs, videoMime);
+            return new ProbeResult(false, "H.264 非 4:2:0 色度采样，需转码优化", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
         // 排除 HDR (ST2084 / HLG)
@@ -247,8 +345,8 @@ public final class VideoCompatProbe {
             return new ProbeResult(false, "帧率过高 (" + Math.round(frameRate) + "fps)", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
-        if (badAudioMime != null) {
-            return new ProbeResult(false, "含高风险音轨 (" + badAudioMime + ")，需移除音轨", width, height, rotation, frameRate, durationMs, videoMime);
+        if (badMp4AudioMime != null) {
+            return new ProbeResult(false, "含高风险音轨 (" + badMp4AudioMime + ")，需移除音轨", width, height, rotation, frameRate, durationMs, videoMime);
         }
 
         if (!deviceSupportsAvc(width, height)) {
@@ -280,37 +378,34 @@ public final class VideoCompatProbe {
         return false;
     }
 
-    private static boolean isMp4Header(File file, String originalFileName) {
-        String ext = extensionOf(originalFileName);
-        if (!ext.isEmpty() && !".mp4".equals(ext) && !".m4v".equals(ext)) {
-            return false;
-        }
+    private static byte[] readFileHeader(File file, int maxBytes) {
         try (FileInputStream fis = new FileInputStream(file)) {
-            byte[] head = new byte[32];
-            int n = fis.read(head);
-            return hasMp4Ftyp(head, n);
+            byte[] head = new byte[maxBytes];
+            int total = 0;
+            while (total < maxBytes) {
+                int n = fis.read(head, total, maxBytes - total);
+                if (n < 0) break;
+                total += n;
+            }
+            return total == maxBytes ? head : java.util.Arrays.copyOf(head, total);
         } catch (Throwable e) {
-            return false;
+            return new byte[0];
         }
     }
 
-    private static boolean isMp4HeaderFromUri(
+    private static byte[] readUriHeader(
         Context ctx,
         Uri uri,
         long sliceOffset,
         long sliceLength,
-        String originalFileName
+        int maxBytes
     ) {
-        String ext = extensionOf(originalFileName);
-        if (!ext.isEmpty() && !".mp4".equals(ext) && !".m4v".equals(ext)) {
-            return false;
-        }
         try (AssetFileDescriptor afd = ctx.getContentResolver().openAssetFileDescriptor(uri, "r")) {
-            if (afd == null) return false;
+            if (afd == null) return new byte[0];
             long base = Math.max(0L, afd.getStartOffset());
             long relOff = Math.max(0L, sliceOffset);
             long len = sliceLength > 0 ? sliceLength : afd.getLength();
-            int toRead = (int) Math.min(32L, len > 0 ? len : 32L);
+            int toRead = (int) Math.min((long) maxBytes, len > 0 ? len : (long) maxBytes);
             try (FileInputStream fis = afd.createInputStream()) {
                 if (relOff > 0) {
                     boolean seeked = false;
@@ -329,11 +424,19 @@ public final class VideoCompatProbe {
                     if (n < 0) break;
                     total += n;
                 }
-                return hasMp4Ftyp(head, total);
+                return total == toRead ? head : java.util.Arrays.copyOf(head, total);
             }
         } catch (Throwable e) {
-            return false;
+            return new byte[0];
         }
+    }
+
+    private static boolean hasWebmEbml(byte[] head, int count) {
+        if (count < 4) return false;
+        return (head[0] & 0xFF) == 0x1A
+            && (head[1] & 0xFF) == 0x45
+            && (head[2] & 0xFF) == 0xDF
+            && (head[3] & 0xFF) == 0xA3;
     }
 
     private static void skipFully(InputStream in, long bytes) throws IOException {
