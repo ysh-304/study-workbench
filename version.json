@@ -1,8 +1,8 @@
 {
-    "version":  "0.6.1",
+    "version":  "0.7.0",
     "publishedAt":  "2026-12-31",
-    "notes":  "1. 外部音乐模式新增默认音乐软件自动发现与选择（含网易云/QQ音乐手机与平板版、vivo/OriginOS 音乐、汽水、Apple Music、Spotify 等），无论是否已有活跃会话均常驻显示 |\u003c ▶ \u003e| 控播键；2. 点击播放支持三阶自动唤醒：优先活跃会话直播 → 绑定 MediaBrowserService 与定向 ACTION_MEDIA_BUTTON 纯后台唤醒 → 若 1.5 秒内被系统冻结拦截且不在锁机禁区，自动冷启拉起触发播放并在具备悬浮窗权限时自动切回自习室；3. 迷你条播放键同步支持外部音乐一键唤醒，实时展示唤醒状态提示；4. 强制锁机期间冷启兜底严格遵守允许应用白名单，保障锁机安全边界。",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.6.1/StudyWorkbench-v0.6.1.apk",
-    "apkSha256":  "d00f1955a53c58444c4b7c65d63dbd9f86b99dd6e5b4d7dfd46a478336c6db91",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.6.1"
+    "notes":  "1. 自习室音乐播放器改为常驻玻璃卡片（普通态常驻计时器下方、沉浸态常驻计时卡下方），移除悬浮弹窗遮挡与隐藏态；2. 新增双通道实时歌词：本机曲库离线支持同目录 .lrc、MP3/FLAC/M4A 内嵌歌词与手动导入 .lrc；外部音乐支持白名单状态栏实时歌词捕获（仅限音乐 App，忽略其他通知）+ 可选联网 LRC 多行滚动补全与本地缓存，支持点击歌词跳转与 ±0.5s 微调；3. 自习室普通态与沉浸态全面接入软件全局壁纸与自适应浅/深色液态玻璃，统一侧栏/顶栏/卡片视觉风格，支持在自习室一键直达全局壁纸中心。",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.7.0/StudyWorkbench-v0.7.0.apk",
+    "apkSha256":  "3f90d6beb7eb69c0db786123e3922c885557f68fb5b359888119920128ba719a",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.7.0"
 }
