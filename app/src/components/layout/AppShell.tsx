@@ -96,7 +96,7 @@ export function AppShell({
             <img
               src="/app-icon.png"
               alt="学习工作台"
-              className="h-9 w-9 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-amber-400/35"
+              className="h-9 w-9 shrink-0 rounded-xl object-cover shadow-sm ring-1 ring-sky-300/45 dark:ring-sky-200/25"
             />
             {!sidebarCollapsed && (
               <span className="truncate text-[15px] font-bold tracking-tight">学习工作台</span>
