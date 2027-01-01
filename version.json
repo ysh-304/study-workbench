@@ -1,8 +1,8 @@
 {
-    "version":  "0.8.0",
-    "publishedAt":  "2026-12-31",
-    "notes":  "1. 全应用 6 页新增通用「长按选中 + 二维自由网格拖放与缩放」卡片布局系统（宽屏 12 列 / 手机 4 列独立持久化，支持自由留白不强制上吸、拖动快照防乱屏回弹、3 向缩放手柄与键盘无障碍操作）\n2. 首页 7 张独立卡片支持隐藏与工具条胶囊一键恢复，平滑兼容旧版首页显隐与备份恢复\n3. 自习室普通态、待办、笔记、打卡、设置全页卡片容器自适应内部滚动，全屏沉浸模式与液态玻璃/锁机体验零回归",
-    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.8.0/StudyWorkbench-v0.8.0.apk",
-    "apkSha256":  "dc22d429a54a2e66bcad2efb9ec6e03f207ed5506027e21c8317763ef81c3d65",
-    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.8.0"
+    "version":  "0.9.0",
+    "publishedAt":  "2027-01-02",
+    "notes":  "1. 借鉴 PecoFence 重构全应用 6 页自由卡片移动与缩放引擎：告别离散跳格，改为连续像素 1:1 跟手定位与四边四角 8 向实时缩放（反侧边锚定，支持宽屏比例投影与手机独立布局）\n2. 新增智能磁吸对齐与两端渐隐激光参考线（支持邻居间距、全屏齐平与画布中线，按住 Alt 临时自由微调），彻底移除满屏杂乱网格线\n3. 升级碰撞避让体验：缩放遇前方邻居精确停在 14px 间距处不推飞邻居；拖动时邻居静止不晃动，压住他人时圆角白框预告最近空位并松手落位；工具条新增「磁吸对齐」「允许重叠」开关，无损兼容旧版存档",
+    "apkUrl":  "https://github.com/ysh-304/study-workbench/releases/download/v0.9.0/StudyWorkbench-v0.9.0.apk",
+    "apkSha256":  "5b6481a8d76730a60b2fb12178897787b066cd2be5d1b2f41705fe9736d40dc8",
+    "releasePageUrl":  "https://github.com/ysh-304/study-workbench/releases/tag/v0.9.0"
 }
