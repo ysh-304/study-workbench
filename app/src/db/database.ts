@@ -18,6 +18,7 @@ import {
 } from './defaults';
 import { normalizeWallpaperSettings } from '../core/wallpapers';
 import { normalizeMusicPlayerSettings } from '../core/musicPlayer';
+import { normalizeLayoutSnapOptions } from '../core/freeLayoutEngine';
 import { normalizePageLayoutsMap } from '../core/pageLayouts';
 
 const DB_NAME = 'study_workbench_db';
@@ -204,13 +205,15 @@ export async function loadWorkbenchData(): Promise<LoadedWorkbenchData> {
     ...createDefaultSettings().dashboard,
     ...(settings.dashboard ?? {}),
   };
+  const mergedLayoutSnap = normalizeLayoutSnapOptions(settings.layoutSnap);
 
   const mergedSettings: AppSettings = {
     ...createDefaultSettings(),
     ...settings,
     wallpaper: normalizeWallpaperSettings(settings.wallpaper),
     dashboard: mergedDashboard,
-    pageLayouts: normalizePageLayoutsMap(settings.pageLayouts, mergedDashboard),
+    layoutSnap: mergedLayoutSnap,
+    pageLayouts: normalizePageLayoutsMap(settings.pageLayouts, mergedDashboard, mergedLayoutSnap),
     focusScreen: {
       ...createDefaultSettings().focusScreen,
       ...(settings.focusScreen ?? {}),

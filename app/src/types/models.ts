@@ -24,6 +24,13 @@ export type PageLayoutsMap = Partial<Record<EditablePageId, PageGridLayout>>;
 export type EditablePageId = 'dashboard' | 'focus' | 'todos' | 'notes' | 'checkin' | 'settings';
 export type GridBreakpointKey = 'wide' | 'compact';
 
+export interface LayoutSnapOptions {
+  snapEnabled: boolean;
+  guideLines: boolean;
+  allowOverlap: boolean;
+  gapPx: number;
+}
+
 export interface CardGridRect {
   id: string;
   x: number;
@@ -31,9 +38,13 @@ export interface CardGridRect {
   w: number;
   h: number;
   visible?: boolean;
+  z?: number;
 }
 
 export interface PageGridLayout {
+  mode?: 'free';
+  wideRefWidth?: number;
+  compactRefWidth?: number;
   wide: CardGridRect[];
   compact: CardGridRect[];
 }
@@ -193,6 +204,7 @@ export interface AppSettings {
   enabledModules: BuiltinToggleableModuleId[];
   dashboard: DashboardSettings;
   pageLayouts?: PageLayoutsMap;
+  layoutSnap?: LayoutSnapOptions;
   focusScreen: FocusScreenSettings;
   defaultFocusMode: FocusMode;
   pomodoroFocusMin: number;

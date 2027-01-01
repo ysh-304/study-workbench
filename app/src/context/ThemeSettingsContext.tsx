@@ -9,7 +9,12 @@ import {
   type ReactNode,
 } from 'react';
 import { applyThemeToDom } from '../core/themes';
-import { getDefaultPageRects, normalizePageLayoutsMap } from '../core/pageLayouts';
+import { normalizeLayoutSnapOptions } from '../core/freeLayoutEngine';
+import {
+  getDefaultPageRects,
+  getDefaultRefWidth,
+  normalizePageLayoutsMap,
+} from '../core/pageLayouts';
 import { DEFAULT_WALLPAPER_SETTINGS, normalizeWallpaperSettings } from '../core/wallpapers';
 import { dbSaveSettings } from '../db/database';
 import { createDefaultSettings } from '../db/defaults';
@@ -19,6 +24,7 @@ import type {
   EditablePageId,
   GlobalWallpaperSettings,
   GridBreakpointKey,
+  LayoutSnapOptions,
 } from '../types/models';
 
 export interface ThemeSettingsContextValue {
@@ -36,8 +42,10 @@ export interface ThemeSettingsContextValue {
     pageId: EditablePageId,
     breakpoint: GridBreakpointKey,
     items: CardGridRect[],
+    refWidth?: number,
   ) => Promise<void>;
   resetPageLayout: (pageId: EditablePageId, breakpoint: GridBreakpointKey) => Promise<void>;
+  updateLayoutSnap: (patch: Partial<LayoutSnapOptions>) => Promise<void>;
   ensureFocusModuleEnabled: () => void;
 }
 
@@ -161,21 +169,38 @@ export function ThemeSettingsProvider({ children }: { children: ReactNode }) {
   );
 
   const updatePageLayout = useCallback(
-    async (pageId: EditablePageId, breakpoint: GridBreakpointKey, items: CardGridRect[]) => {
+    async (
+      pageId: EditablePageId,
+      breakpoint: GridBreakpointKey,
+      items: CardGridRect[],
+      refWidth?: number,
+    ) => {
       mutateSettings((prev) => {
-        const currentAll = normalizePageLayoutsMap(prev.pageLayouts, prev.dashboard);
+        const snap = normalizeLayoutSnapOptions(prev.layoutSnap);
+        const currentAll = normalizePageLayoutsMap(prev.pageLayouts, prev.dashboard, snap);
+        const savedRef =
+          typeof refWidth === 'number' && Number.isFinite(refWidth) && refWidth >= 200
+            ? Math.round(refWidth)
+            : breakpoint === 'wide'
+              ? currentAll[pageId].wideRefWidth
+              : currentAll[pageId].compactRefWidth;
         const nextAll = normalizePageLayoutsMap(
           {
             ...currentAll,
             [pageId]: {
               ...currentAll[pageId],
-              [breakpoint]: items,
+              mode: 'free',
+              ...(breakpoint === 'wide'
+                ? { wideRefWidth: savedRef, wide: items }
+                : { compactRefWidth: savedRef, compact: items }),
             },
           },
           prev.dashboard,
+          snap,
         );
         return {
           ...prev,
+          layoutSnap: snap,
           pageLayouts: nextAll,
           updatedAt: Date.now(),
         };
@@ -187,16 +212,41 @@ export function ThemeSettingsProvider({ children }: { children: ReactNode }) {
   const resetPageLayout = useCallback(
     async (pageId: EditablePageId, breakpoint: GridBreakpointKey) => {
       mutateSettings((prev) => {
-        const currentAll = normalizePageLayoutsMap(prev.pageLayouts, prev.dashboard);
+        const snap = normalizeLayoutSnapOptions(prev.layoutSnap);
+        const currentAll = normalizePageLayoutsMap(prev.pageLayouts, prev.dashboard, snap);
+        const defaultRef = getDefaultRefWidth(breakpoint);
         return {
           ...prev,
+          layoutSnap: snap,
           pageLayouts: {
             ...currentAll,
             [pageId]: {
               ...currentAll[pageId],
-              [breakpoint]: getDefaultPageRects(pageId, breakpoint),
+              mode: 'free',
+              ...(breakpoint === 'wide'
+                ? { wideRefWidth: defaultRef, wide: getDefaultPageRects(pageId, 'wide') }
+                : { compactRefWidth: defaultRef, compact: getDefaultPageRects(pageId, 'compact') }),
             },
           },
+          updatedAt: Date.now(),
+        };
+      });
+    },
+    [mutateSettings],
+  );
+
+  const updateLayoutSnap = useCallback(
+    async (patch: Partial<LayoutSnapOptions>) => {
+      mutateSettings((prev) => {
+        const prevSnap = normalizeLayoutSnapOptions(prev.layoutSnap);
+        const nextSnap = normalizeLayoutSnapOptions({ ...prevSnap, ...patch });
+        const turningOffOverlap = prevSnap.allowOverlap && !nextSnap.allowOverlap;
+        return {
+          ...prev,
+          layoutSnap: nextSnap,
+          pageLayouts: turningOffOverlap
+            ? normalizePageLayoutsMap(prev.pageLayouts, prev.dashboard, nextSnap)
+            : prev.pageLayouts,
           updatedAt: Date.now(),
         };
       });
@@ -218,6 +268,7 @@ export function ThemeSettingsProvider({ children }: { children: ReactNode }) {
       updateWallpaper,
       updatePageLayout,
       resetPageLayout,
+      updateLayoutSnap,
       ensureFocusModuleEnabled,
     }),
     [
@@ -231,6 +282,7 @@ export function ThemeSettingsProvider({ children }: { children: ReactNode }) {
       setPassthroughActive,
       settings,
       updateFocusScreen,
+      updateLayoutSnap,
       updatePageLayout,
       updateSettings,
       updateWallpaper,

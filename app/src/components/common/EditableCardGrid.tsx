@@ -1,24 +1,24 @@
-import { useCallback, useId, useMemo, useRef, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { EyeOff } from 'lucide-react';
 import {
-  EDIT_CANVAS_EXTRA_ROWS,
-  GRID_GAP_PX,
-  ROW_UNIT_PX,
+  EDIT_CANVAS_EXTRA_PX,
   computeCanvasHeightPx,
-  computeGridMetrics,
   mergeSubsetLayout,
-  rectToPixels,
+  normalizeLayoutSnapOptions,
+  projectLayoutToWidth,
   restoreCardVisible,
-} from '../../core/cardGridEngine';
+} from '../../core/freeLayoutEngine';
 import {
   getPageConstraints,
-  getResolvedPageRects,
+  getResolvedPageLayout,
 } from '../../core/pageLayouts';
 import { useThemeSettings, useUiNav } from '../../context/WorkbenchContext';
 import { useCardGridInteraction } from '../../hooks/useCardGridInteraction';
 import { useGridBreakpoint } from '../../hooks/useGridBreakpoint';
 import type { CardGridRect, EditablePageId } from '../../types/models';
+import { CardResizeHandles } from './CardResizeHandles';
 import { EditableCardToolbar } from './EditableCardToolbar';
+import { FreeLayoutGuides } from './FreeLayoutGuides';
 
 export interface EditableCardItem {
   id: string;
@@ -34,10 +34,10 @@ interface EditableCardGridProps {
 }
 
 /**
- * 全应用通用二维自由网格渲染器：
- * - 正常态与编辑态共享同一套绝对定位像素坐标（所见即所得，保留自由留白）；
- * - 严格按 viewport >= 768px 区分 wide(12列) 与 compact(4列) 独立布局；
- * - 容器未测量（SSR/测试）时优雅回退为 CSS Grid。
+ * 全应用通用连续像素自由布局容器（复刻 PecoFence 核心交互）：
+ * - 拖动/缩放 1:1 实时跟手，磁吸齐平与激光参考线；
+ * - 邻居卡片静止不动，冲突时白框预告最近空位；
+ * - 仅在渲染态按比例投影到当前容器宽，不破坏原始保存参考坐标。
  */
 export function EditableCardGrid({
   pageId,
@@ -45,42 +45,65 @@ export function EditableCardGrid({
   allowHide = false,
   emptyState,
 }: EditableCardGridProps) {
-  const { settings, updatePageLayout, resetPageLayout } = useThemeSettings();
+  const { settings, updatePageLayout, resetPageLayout, updateLayoutSnap } = useThemeSettings();
   const { editingLayoutPage, setEditingLayoutPage } = useUiNav();
   const canvasRef = useRef<HTMLDivElement | null>(null);
-  const patternId = useId();
 
-  const { breakpoint, cols, containerWidth } = useGridBreakpoint(canvasRef);
+  const { breakpoint, containerWidth } = useGridBreakpoint(canvasRef);
   const isEditing = editingLayoutPage === pageId;
+  const snapOptions = useMemo(
+    () => normalizeLayoutSnapOptions(settings.layoutSnap),
+    [settings.layoutSnap],
+  );
 
   const constraints = useMemo(
     () => getPageConstraints(pageId, breakpoint),
     [breakpoint, pageId],
   );
-  const metrics = useMemo(
-    () => computeGridMetrics(containerWidth, cols, ROW_UNIT_PX, GRID_GAP_PX),
-    [cols, containerWidth],
-  );
 
-  const allRects = useMemo(
-    () => getResolvedPageRects(settings.pageLayouts, pageId, breakpoint, settings.dashboard),
-    [breakpoint, pageId, settings.dashboard, settings.pageLayouts],
+  const resolved = useMemo(
+    () =>
+      getResolvedPageLayout(
+        settings.pageLayouts,
+        pageId,
+        breakpoint,
+        settings.dashboard,
+        snapOptions,
+      ),
+    [breakpoint, pageId, settings.dashboard, settings.pageLayouts, snapOptions],
   );
 
   const itemById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
   const titleMap = useMemo(() => new Map(items.map((item) => [item.id, item.title])), [items]);
 
-  const activeRects = useMemo(
-    () => allRects.filter((rect) => itemById.has(rect.id)),
-    [allRects, itemById],
+  // 仅渲染态投影（不回写 settings），确保宽窄视口切换不永久破坏用户布局
+  const projectedAll = useMemo(
+    () =>
+      containerWidth > 0
+        ? projectLayoutToWidth(
+            resolved.rects,
+            resolved.refWidth,
+            containerWidth,
+            constraints,
+            snapOptions.gapPx,
+            snapOptions.allowOverlap,
+          )
+        : resolved.rects,
+    [containerWidth, constraints, resolved.rects, resolved.refWidth, snapOptions.allowOverlap, snapOptions.gapPx],
   );
 
-  const handleCommitLayout = useCallback(
+  const activeRects = useMemo(
+    () => projectedAll.filter((rect) => itemById.has(rect.id)),
+    [itemById, projectedAll],
+  );
+
+  const commitProjectedSubset = useCallback(
     (updatedSubset: CardGridRect[]) => {
-      const merged = mergeSubsetLayout(allRects, updatedSubset);
-      void updatePageLayout(pageId, breakpoint, merged);
+      const merged = mergeSubsetLayout(projectedAll, updatedSubset);
+      const nextRef = containerWidth >= 200 ? containerWidth : resolved.refWidth;
+      void updatePageLayout(pageId, breakpoint, merged, nextRef);
     },
-    [allRects, breakpoint, pageId, updatePageLayout],
+    [breakpoint, containerWidth, pageId, projectedAll, resolved.refWidth, updatePageLayout],
   );
 
   const handleEnterEditMode = useCallback(() => {
@@ -91,23 +114,31 @@ export function EditableCardGrid({
     setEditingLayoutPage(null);
   }, [setEditingLayoutPage]);
 
+  const canvasWidth = containerWidth > 0 ? containerWidth : resolved.refWidth;
+
   const interaction = useCardGridInteraction({
     layout: activeRects,
-    cols,
-    metrics,
+    canvasWidth,
     constraints,
     titleMap,
+    snapOptions,
     isEditing,
     vibrateEnabled: settings.vibrateEnabled,
     onEnterEditMode: handleEnterEditMode,
     onExitEditMode: handleExitEditMode,
-    onCommitLayout: handleCommitLayout,
+    onCommitLayout: commitProjectedSubset,
   });
 
-  const visibleRects = useMemo(
-    () => interaction.displayLayout.filter((rect) => (allowHide ? rect.visible !== false : true)),
-    [allowHide, interaction.displayLayout],
-  );
+  const displayRects = useMemo(() => {
+    const base = activeRects.map((rect) =>
+      interaction.activeCardId === rect.id && interaction.liveRect
+        ? interaction.liveRect
+        : rect,
+    );
+    return base
+      .filter((rect) => (allowHide ? rect.visible !== false : true))
+      .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+  }, [activeRects, allowHide, interaction.activeCardId, interaction.liveRect]);
 
   const hiddenCards = useMemo(
     () =>
@@ -123,31 +154,28 @@ export function EditableCardGrid({
     const next = activeRects.map((rect) =>
       rect.id === cardId ? { ...rect, visible: false } : { ...rect },
     );
-    handleCommitLayout(next);
+    commitProjectedSubset(next);
     if (interaction.selectedCardId === cardId) interaction.setSelectedCardId(null);
   };
 
   const handleRestoreCard = (cardId: string) => {
-    const next = restoreCardVisible(activeRects, cardId, cols, constraints);
-    handleCommitLayout(next);
+    const next = restoreCardVisible(
+      activeRects,
+      cardId,
+      canvasWidth,
+      snapOptions.gapPx,
+      snapOptions.allowOverlap,
+    );
+    commitProjectedSubset(next);
     interaction.setSelectedCardId(cardId);
   };
 
   const canvasHeightPx = useMemo(
-    () =>
-      computeCanvasHeightPx(
-        interaction.displayLayout,
-        isEditing ? EDIT_CANVAS_EXTRA_ROWS : 0,
-        ROW_UNIT_PX,
-        GRID_GAP_PX,
-      ),
-    [interaction.displayLayout, isEditing],
+    () => computeCanvasHeightPx(displayRects, isEditing ? EDIT_CANVAS_EXTRA_PX : 0),
+    [displayRects, isEditing],
   );
 
-  const useAbsoluteCanvas = metrics.containerWidth > 0 && metrics.colWidth > 0;
-  const ghostPx = interaction.ghostRect ? rectToPixels(interaction.ghostRect, metrics) : null;
-  const cellPitchX = metrics.colWidth + metrics.gap;
-  const cellPitchY = metrics.rowUnit + metrics.gap;
+  const useAbsoluteCanvas = containerWidth > 0;
 
   return (
     <div className="relative w-full" onClickCapture={interaction.handleClickCapture}>
@@ -159,6 +187,11 @@ export function EditableCardGrid({
         <EditableCardToolbar
           allowHide={allowHide}
           hiddenCards={hiddenCards}
+          snapOptions={snapOptions}
+          onToggleSnap={() => void updateLayoutSnap({ snapEnabled: !snapOptions.snapEnabled })}
+          onToggleAllowOverlap={() =>
+            void updateLayoutSnap({ allowOverlap: !snapOptions.allowOverlap })
+          }
           onRestoreCard={handleRestoreCard}
           onResetDefault={() => {
             void resetPageLayout(pageId, breakpoint);
@@ -168,13 +201,14 @@ export function EditableCardGrid({
         />
       )}
 
-      {!isEditing && visibleRects.length === 0 && emptyState ? (
+      {!isEditing && displayRects.length === 0 && emptyState ? (
         emptyState
       ) : (
         <div
           ref={canvasRef}
           data-grid-page={pageId}
           data-grid-breakpoint={breakpoint}
+          data-layout-mode="free"
           onClick={(e) => {
             if (isEditing && e.target === e.currentTarget) {
               handleExitEditMode();
@@ -184,78 +218,19 @@ export function EditableCardGrid({
           style={
             useAbsoluteCanvas
               ? { minHeight: `${canvasHeightPx}px` }
-              : {
-                  display: 'grid',
-                  gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-                  gap: `${GRID_GAP_PX}px`,
-                }
+              : { display: 'flex', flexDirection: 'column', gap: `${snapOptions.gapPx}px` }
           }
         >
-          {/* 编辑态底层淡网格辅助线（单个 SVG pattern，零额外 DOM 负担） */}
-          {isEditing && useAbsoluteCanvas && (
-            <svg
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full"
-            >
-              <defs>
-                <pattern
-                  id={patternId}
-                  width={cellPitchX}
-                  height={cellPitchY}
-                  patternUnits="userSpaceOnUse"
-                >
-                  <rect
-                    x={0.5}
-                    y={0.5}
-                    width={Math.max(0, metrics.colWidth - 1)}
-                    height={Math.max(0, metrics.rowUnit - 1)}
-                    rx={12}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeOpacity={0.14}
-                    strokeDasharray="4 4"
-                  />
-                </pattern>
-              </defs>
-              <rect
-                width="100%"
-                height="100%"
-                fill={`url(#${patternId})`}
-                className="text-txt"
-              />
-            </svg>
-          )}
-
-          {/* 拖放 / 缩放实时吸附虚线预览框 */}
-          {isEditing && useAbsoluteCanvas && ghostPx && interaction.ghostRect && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute left-0 top-0 z-10 rounded-[1.25rem] border-2 border-dashed border-accent bg-accent/12 transition-[transform,width,height] duration-100 ease-out"
-              style={{
-                width: `${ghostPx.width}px`,
-                height: `${ghostPx.height}px`,
-                transform: `translate3d(${ghostPx.left}px, ${ghostPx.top}px, 0)`,
-              }}
-            >
-              <span className="absolute right-2 top-2 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-white tabular-nums shadow-sm">
-                {interaction.ghostRect.w} × {interaction.ghostRect.h}
-              </span>
-            </div>
-          )}
-
-          {visibleRects.map((rect) => {
+          {displayRects.map((rect, stackIdx) => {
             const item = itemById.get(rect.id);
             if (!item) return null;
 
             const isSelected = isEditing && interaction.selectedCardId === rect.id;
-            const isDraggingThis =
-              isEditing && interaction.activeCardId === rect.id && interaction.activeMode === 'drag';
-            const isResizingThis =
-              isEditing && interaction.activeCardId === rect.id && interaction.activeMode === 'resize';
+            const isManipulating = isEditing && interaction.activeCardId === rect.id;
+            const isDragging = isManipulating && interaction.activeMode === 'drag';
+            const isResizing = isManipulating && interaction.activeMode === 'resize';
 
-            const px = useAbsoluteCanvas ? rectToPixels(rect, metrics) : null;
-            const tx = px ? px.left + (isDraggingThis ? interaction.dragOffset.x : 0) : 0;
-            const ty = px ? px.top + (isDraggingThis ? interaction.dragOffset.y : 0) : 0;
+            const zIndex = isManipulating ? 45 : isSelected ? 35 : Math.min(30, 1 + stackIdx);
 
             return (
               <div
@@ -266,51 +241,53 @@ export function EditableCardGrid({
                 data-card-w={rect.w}
                 data-card-h={rect.h}
                 onPointerDown={(e) => interaction.handleCardPointerDown(e, rect.id)}
-                className={`${
-                  useAbsoluteCanvas ? 'absolute left-0 top-0' : 'relative'
-                } ${
-                  isDraggingThis
-                    ? 'z-30 cursor-grabbing opacity-95'
-                    : isResizingThis
-                      ? 'z-30'
-                      : isSelected
-                        ? 'z-20'
-                        : 'z-10'
-                } ${
-                  isEditing
-                    ? `wb-no-callout touch-none ${!isDraggingThis ? 'cursor-grab transition-[transform,width,height] duration-150 ease-out' : ''}`
-                    : ''
+                className={`${useAbsoluteCanvas ? 'absolute left-0 top-0' : 'relative'} ${
+                  isDragging
+                    ? 'wb-no-callout touch-none cursor-grabbing opacity-95'
+                    : isResizing
+                      ? 'wb-no-callout touch-none'
+                      : isEditing
+                        ? 'wb-no-callout touch-none cursor-grab transition-[transform,width,height] duration-150 ease-out'
+                        : ''
                 }`}
                 style={
-                  px
+                  useAbsoluteCanvas
                     ? {
-                        width: `${px.width}px`,
-                        height: `${px.height}px`,
-                        transform: `translate3d(${tx}px, ${ty}px, 0)${isDraggingThis ? ' scale(1.01)' : ''}`,
+                        width: `${rect.w}px`,
+                        height: `${rect.h}px`,
+                        transform: `translate3d(${rect.x}px, ${rect.y}px, 0)`,
+                        zIndex,
                       }
-                    : {
-                        gridColumn: `span ${rect.w} / span ${rect.w}`,
-                        minHeight: `${rect.h * ROW_UNIT_PX + Math.max(0, rect.h - 1) * GRID_GAP_PX}px`,
-                      }
+                    : { minHeight: `${rect.h}px`, zIndex }
                 }
               >
                 <div
-                  className={`bento-card-container h-full w-full overflow-hidden rounded-[1.25rem] flex flex-col ${
+                  className={`bento-card-container flex h-full w-full flex-col overflow-hidden rounded-[1.25rem] ${
                     isSelected
-                      ? 'ring-2 ring-accent ring-offset-2 ring-offset-transparent shadow-lg'
+                      ? 'ring-2 ring-accent/90 shadow-lg'
                       : isEditing
-                        ? 'ring-1 ring-border-strong/70'
+                        ? 'ring-1 ring-border-strong/65'
                         : ''
-                  } ${isDraggingThis ? 'shadow-2xl' : ''}`}
+                  } ${isDragging ? 'shadow-2xl' : ''}`}
                 >
                   <div
-                    className={`h-full w-full flex flex-col min-h-0 ${
+                    className={`flex h-full min-h-0 w-full flex-col ${
                       isEditing ? 'wb-card-editing-content' : ''
                     }`}
                   >
                     {item.render()}
                   </div>
                 </div>
+
+                {/* 拖动或缩放实时尺寸角标 */}
+                {(isDragging || isResizing) && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-2.5 top-2.5 z-50 rounded-full bg-slate-900/78 px-2 py-0.5 text-[10px] font-semibold text-white tabular-nums backdrop-blur-sm"
+                  >
+                    {rect.w} × {rect.h}
+                  </span>
+                )}
 
                 {/* 仅首页选中卡片右上角允许隐藏 */}
                 {isSelected && allowHide && (
@@ -323,52 +300,31 @@ export function EditableCardGrid({
                       e.stopPropagation();
                       handleHideCard(rect.id);
                     }}
-                    className="absolute -right-2 -top-2 z-40 flex h-8 w-8 items-center justify-center rounded-full border border-border-subtle bg-card text-txt-secondary shadow-md transition hover:bg-rose-500 hover:text-white"
+                    className="absolute -right-2 -top-2 z-50 flex h-8 w-8 items-center justify-center rounded-full border border-border-subtle bg-card text-txt-secondary shadow-md transition hover:bg-rose-500 hover:text-white"
                   >
                     <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 )}
 
-                {/* 3 个高触控容错缩放手柄（置于 overflow-hidden 外层防裁切） */}
-                {isSelected && (
-                  <>
-                    <button
-                      type="button"
-                      data-card-control="resize"
-                      data-resize-handle="e"
-                      aria-label={`调整${item.title}宽度`}
-                      onPointerDown={(e) => interaction.handleResizePointerDown(e, rect.id, 'e')}
-                      className="touch-none absolute -right-3.5 top-1/2 z-40 flex h-12 w-7 -translate-y-1/2 cursor-ew-resize items-center justify-center"
-                    >
-                      <span className="h-7 w-1.5 rounded-full bg-accent shadow-sm ring-2 ring-card" />
-                    </button>
-
-                    <button
-                      type="button"
-                      data-card-control="resize"
-                      data-resize-handle="s"
-                      aria-label={`调整${item.title}高度`}
-                      onPointerDown={(e) => interaction.handleResizePointerDown(e, rect.id, 's')}
-                      className="touch-none absolute -bottom-3.5 left-1/2 z-40 flex h-7 w-12 -translate-x-1/2 cursor-ns-resize items-center justify-center"
-                    >
-                      <span className="h-1.5 w-7 rounded-full bg-accent shadow-sm ring-2 ring-card" />
-                    </button>
-
-                    <button
-                      type="button"
-                      data-card-control="resize"
-                      data-resize-handle="se"
-                      aria-label={`调整${item.title}宽高`}
-                      onPointerDown={(e) => interaction.handleResizePointerDown(e, rect.id, 'se')}
-                      className="touch-none absolute -bottom-2.5 -right-2.5 z-40 flex h-9 w-9 cursor-nwse-resize items-center justify-center"
-                    >
-                      <span className="h-4 w-4 rounded-br-lg border-b-[3.5px] border-r-[3.5px] border-accent bg-transparent drop-shadow-xs" />
-                    </button>
-                  </>
+                {/* 编辑态下所有卡片均支持 8 向边缘抓取缩放 */}
+                {isEditing && (
+                  <CardResizeHandles
+                    cardId={rect.id}
+                    title={item.title}
+                    isSelected={isSelected}
+                    onResizePointerDown={interaction.handleResizePointerDown}
+                  />
                 )}
               </div>
             );
           })}
+
+          {isEditing && useAbsoluteCanvas && (
+            <FreeLayoutGuides
+              guides={interaction.guides}
+              landingOutline={interaction.landingOutline}
+            />
+          )}
         </div>
       )}
     </div>

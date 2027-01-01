@@ -7,33 +7,31 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
-  resolveGridCollisions,
-  type CardSizeConstraint,
-  type GridMetrics,
-} from '../core/cardGridEngine';
-import type { CardGridRect } from '../types/models';
+  bringCardToFront,
+  type CardPixelConstraint,
+  type GuideLine,
+  type ResizeEdge,
+} from '../core/freeLayoutEngine';
+import type { CardGridRect, LayoutSnapOptions } from '../types/models';
 import {
   DRAG_START_THRESHOLD_PX,
   INTERACTIVE_SELECTOR,
   LONG_PRESS_MOVE_LIMIT_PX,
   LONG_PRESS_MS,
-  computeSnappedInteraction,
+  evaluatePointerStep,
   getScrollContainer,
-  layoutsEqual,
-  rectKey,
+  rectsEqual,
   type ActivePointerSession,
   type LongPressSession,
-  type ResizeHandle,
 } from './cardGridInteractionHelpers';
-
-export type { ResizeHandle };
+import { useFreeLayoutKeyboard } from './useFreeLayoutKeyboard';
 
 export interface UseCardGridInteractionOptions {
   layout: CardGridRect[];
-  cols: number;
-  metrics: GridMetrics;
-  constraints: ReadonlyMap<string, CardSizeConstraint>;
+  canvasWidth: number;
+  constraints: ReadonlyMap<string, CardPixelConstraint>;
   titleMap: ReadonlyMap<string, string>;
+  snapOptions: LayoutSnapOptions;
   isEditing: boolean;
   vibrateEnabled: boolean;
   onEnterEditMode: () => void;
@@ -43,10 +41,10 @@ export interface UseCardGridInteractionOptions {
 
 export function useCardGridInteraction({
   layout,
-  cols,
-  metrics,
+  canvasWidth,
   constraints,
   titleMap,
+  snapOptions,
   isEditing,
   vibrateEnabled,
   onEnterEditMode,
@@ -56,26 +54,27 @@ export function useCardGridInteraction({
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [activeCardId, setActiveCardId] = useState<string | null>(null);
   const [activeMode, setActiveMode] = useState<'drag' | 'resize' | null>(null);
-  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [previewLayout, setPreviewLayout] = useState<CardGridRect[] | null>(null);
-  const [ghostRect, setGhostRect] = useState<CardGridRect | null>(null);
+  const [liveRect, setLiveRect] = useState<CardGridRect | null>(null);
+  const [guides, setGuides] = useState<GuideLine[]>([]);
+  const [landingOutline, setLandingOutline] = useState<CardGridRect | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
-  const colsRef = useRef(cols);
-  colsRef.current = cols;
-  const metricsRef = useRef(metrics);
-  metricsRef.current = metrics;
+  const widthRef = useRef(canvasWidth);
+  widthRef.current = canvasWidth;
   const constraintsRef = useRef(constraints);
   constraintsRef.current = constraints;
   const titleMapRef = useRef(titleMap);
   titleMapRef.current = titleMap;
+  const snapOptsRef = useRef(snapOptions);
+  snapOptsRef.current = snapOptions;
   const vibrateRef = useRef(vibrateEnabled);
   vibrateRef.current = vibrateEnabled;
   const callbacksRef = useRef({ onEnterEditMode, onExitEditMode, onCommitLayout });
   callbacksRef.current = { onEnterEditMode, onExitEditMode, onCommitLayout };
 
+  const altPressedRef = useRef(false);
   const longPressRef = useRef<LongPressSession | null>(null);
   const activeSessionRef = useRef<ActivePointerSession | null>(null);
   const suppressNextClickRef = useRef(false);
@@ -109,9 +108,9 @@ export function useCardGridInteraction({
   const clearActiveVisuals = useCallback(() => {
     setActiveCardId(null);
     setActiveMode(null);
-    setDragOffset({ x: 0, y: 0 });
-    setPreviewLayout(null);
-    setGhostRect(null);
+    setLiveRect(null);
+    setGuides([]);
+    setLandingOutline(null);
   }, []);
 
   const updateSessionFromPointer = useCallback((clientX: number, clientY: number) => {
@@ -121,32 +120,30 @@ export function useCardGridInteraction({
     session.lastClientY = clientY;
 
     const scrollTop = getScrollContainer()?.scrollTop ?? 0;
-    const totalDx = clientX - session.startClientX;
-    const totalDy = clientY - session.startClientY + (scrollTop - session.startScrollTop);
+    const dx = clientX - session.startClientX;
+    const dy = clientY - session.startClientY + (scrollTop - session.startScrollTop);
 
     if (!session.started) {
-      if (Math.hypot(totalDx, totalDy) < DRAG_START_THRESHOLD_PX) return;
+      if (Math.hypot(dx, dy) < DRAG_START_THRESHOLD_PX) return;
       session.started = true;
       setActiveCardId(session.cardId);
       setActiveMode(session.mode);
     }
 
-    if (session.mode === 'drag') setDragOffset({ x: totalDx, y: totalDy });
-
-    const snap = computeSnappedInteraction(
+    const res = evaluatePointerStep(
       session,
-      totalDx,
-      totalDy,
-      metricsRef.current,
-      colsRef.current,
+      dx,
+      dy,
+      widthRef.current,
+      snapOptsRef.current,
       constraintsRef.current,
+      altPressedRef.current,
     );
-    if (!snap.changed || !snap.resolved || !snap.ghost) return;
-    session.lastSnappedKey = snap.key;
-    session.previewLayout = snap.resolved;
-    session.ghostRect = snap.ghost;
-    setPreviewLayout(snap.resolved);
-    setGhostRect(snap.ghost);
+    session.liveRect = res.rect;
+    session.landingOutline = res.landingOutline;
+    setLiveRect(res.rect);
+    setLandingOutline(res.landingOutline);
+    setGuides(res.guides);
   }, []);
 
   const ensureAutoScrollLoop = useCallback(() => {
@@ -189,12 +186,20 @@ export function useCardGridInteraction({
       activeSessionRef.current = null;
       clearActiveVisuals();
 
-      if (!session || !commit || !session.started || !session.previewLayout) return;
-      if (!layoutsEqual(session.originLayout, session.previewLayout)) {
+      if (!session || !commit || !session.started) return;
+      const finalRect = session.landingOutline ?? session.liveRect;
+      const changed = !rectsEqual(session.originRect, finalRect);
+      if (changed) {
         suppressNextClickRef.current = true;
-        callbacksRef.current.onCommitLayout(session.previewLayout);
+        window.setTimeout(() => { suppressNextClickRef.current = false; }, 120);
+        const updated = session.originLayout.map((item) =>
+          item.id === session.cardId ? { ...finalRect } : { ...item },
+        );
+        callbacksRef.current.onCommitLayout(bringCardToFront(updated, session.cardId));
         const label = titleMapRef.current.get(session.cardId) ?? '卡片';
         announce(session.mode === 'drag' ? `${label}已移动` : `${label}已调整大小`);
+      } else if (snapOptsRef.current.allowOverlap) {
+        callbacksRef.current.onCommitLayout(bringCardToFront(session.originLayout, session.cardId));
       }
     },
     [announce, clearActiveVisuals, stopAutoScroll],
@@ -205,12 +210,13 @@ export function useCardGridInteraction({
       mode: 'drag' | 'resize',
       cardId: string,
       pointerId: number,
+      pointerType: string,
       startClientX: number,
       startClientY: number,
       startScrollTop: number,
       captureEl: HTMLElement | null,
       alreadyStarted: boolean,
-      handle?: ResizeHandle,
+      edge?: ResizeEdge,
     ) => {
       const originLayout = layoutRef.current.map((item) => ({ ...item }));
       const originRect = originLayout.find((item) => item.id === cardId);
@@ -220,14 +226,15 @@ export function useCardGridInteraction({
         try {
           captureEl.setPointerCapture(pointerId);
         } catch {
-          // 降级由 window 级监听器维持拖动会话
+          // 降级由 window 监听维持拖动
         }
       }
 
       activeSessionRef.current = {
         mode,
-        handle,
+        edge,
         pointerId,
+        pointerType,
         cardId,
         startClientX,
         startClientY,
@@ -237,20 +244,20 @@ export function useCardGridInteraction({
         originLayout,
         originRect: { ...originRect },
         started: alreadyStarted,
-        lastSnappedKey: rectKey(originRect),
-        previewLayout: null,
-        ghostRect: alreadyStarted ? { ...originRect } : null,
+        liveRect: { ...originRect },
+        landingOutline: null,
       };
       if (alreadyStarted) {
         setActiveCardId(cardId);
         setActiveMode(mode);
-        setGhostRect({ ...originRect });
+        setLiveRect({ ...originRect });
       }
 
       detachPointerRef.current?.();
       const onMove = (ev: PointerEvent) => {
         if (activeSessionRef.current?.pointerId !== ev.pointerId) return;
         ev.preventDefault();
+        altPressedRef.current = ev.altKey;
         updateSessionFromPointer(ev.clientX, ev.clientY);
       };
       const onUp = (ev: PointerEvent) => {
@@ -277,20 +284,34 @@ export function useCardGridInteraction({
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest?.('[data-card-control]')) return;
+      altPressedRef.current = e.altKey;
 
       const startScrollTop = getScrollContainer()?.scrollTop ?? 0;
       if (isEditing) {
         setSelectedCardId(cardId);
-        startPointerSession('drag', cardId, e.pointerId, e.clientX, e.clientY, startScrollTop, e.currentTarget, false);
+        startPointerSession(
+          'drag',
+          cardId,
+          e.pointerId,
+          e.pointerType,
+          e.clientX,
+          e.clientY,
+          startScrollTop,
+          e.currentTarget,
+          false,
+        );
         return;
       }
 
       if (target?.closest?.(INTERACTIVE_SELECTOR)) return;
 
       clearLongPress();
-      const { pointerId, clientX: startX, clientY: startY, currentTarget: targetEl } = e;
+      const { pointerId, pointerType, clientX: startX, clientY: startY, currentTarget: targetEl } = e;
       const onMove = (ev: PointerEvent) => {
-        if (ev.pointerId === pointerId && Math.hypot(ev.clientX - startX, ev.clientY - startY) > LONG_PRESS_MOVE_LIMIT_PX) {
+        if (
+          ev.pointerId === pointerId &&
+          Math.hypot(ev.clientX - startX, ev.clientY - startY) > LONG_PRESS_MOVE_LIMIT_PX
+        ) {
           clearLongPress();
         }
       };
@@ -324,22 +345,44 @@ export function useCardGridInteraction({
         callbacksRef.current.onEnterEditMode();
         setSelectedCardId(lp.cardId);
         announce(`${titleMapRef.current.get(lp.cardId) ?? '卡片'}已进入布局编辑`);
-        startPointerSession('drag', lp.cardId, lp.pointerId, lp.startX, lp.startY, lp.startScrollTop, lp.targetEl, true);
+        startPointerSession(
+          'drag',
+          lp.cardId,
+          lp.pointerId,
+          lp.pointerType,
+          lp.startX,
+          lp.startY,
+          lp.startScrollTop,
+          lp.targetEl,
+          true,
+        );
       }, LONG_PRESS_MS);
 
-      longPressRef.current = { pointerId, cardId, startX, startY, startScrollTop, targetEl, timerId };
+      longPressRef.current = { pointerId, pointerType, cardId, startX, startY, startScrollTop, targetEl, timerId };
     },
     [announce, clearLongPress, isEditing, startPointerSession],
   );
 
   const handleResizePointerDown = useCallback(
-    (e: ReactPointerEvent<HTMLButtonElement>, cardId: string, handle: ResizeHandle) => {
+    (e: ReactPointerEvent<HTMLButtonElement>, cardId: string, edge: ResizeEdge) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.stopPropagation();
       e.preventDefault();
+      altPressedRef.current = e.altKey;
       setSelectedCardId(cardId);
       const startScrollTop = getScrollContainer()?.scrollTop ?? 0;
-      startPointerSession('resize', cardId, e.pointerId, e.clientX, e.clientY, startScrollTop, e.currentTarget, true, handle);
+      startPointerSession(
+        'resize',
+        cardId,
+        e.pointerId,
+        e.pointerType,
+        e.clientX,
+        e.clientY,
+        startScrollTop,
+        e.currentTarget,
+        true,
+        edge,
+      );
     },
     [startPointerSession],
   );
@@ -347,6 +390,7 @@ export function useCardGridInteraction({
   const handleClickCapture = useCallback((e: ReactMouseEvent) => {
     if (!suppressNextClickRef.current) return;
     suppressNextClickRef.current = false;
+    if ((e.target as HTMLElement | null)?.closest?.('[data-no-card-longpress]')) return;
     e.preventDefault();
     e.stopPropagation();
   }, []);
@@ -358,44 +402,27 @@ export function useCardGridInteraction({
     }
   }, [finishPointerSession, isEditing]);
 
-  useEffect(() => {
-    if (!isEditing) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (document.querySelector('dialog[open]')) return;
-        e.preventDefault();
-        callbacksRef.current.onExitEditMode();
-        return;
-      }
-      if (!selectedCardId) return;
-      const target = e.target as HTMLElement | null;
-      if (target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
-      const deltaMap: Record<string, [number, number]> = {
-        ArrowLeft: [-1, 0],
-        ArrowRight: [1, 0],
-        ArrowUp: [0, -1],
-        ArrowDown: [0, 1],
-      };
-      const delta = deltaMap[e.key];
-      if (!delta) return;
-      e.preventDefault();
+  const exitEditStable = useCallback(() => callbacksRef.current.onExitEditMode(), []);
+  const commitLayoutStable = useCallback(
+    (nextLayout: CardGridRect[]) => callbacksRef.current.onCommitLayout(nextLayout),
+    [],
+  );
 
-      const current = layoutRef.current;
-      const card = current.find((item) => item.id === selectedCardId);
-      if (!card) return;
-      const patch = e.shiftKey
-        ? { w: card.w + delta[0], h: card.h + delta[1] }
-        : { x: card.x + delta[0], y: card.y + delta[1] };
-      const next = resolveGridCollisions(current, selectedCardId, patch, colsRef.current, constraintsRef.current);
-      if (!layoutsEqual(current, next)) {
-        callbacksRef.current.onCommitLayout(next);
-        const label = titleMapRef.current.get(selectedCardId) ?? '卡片';
-        announce(e.shiftKey ? `${label}已调整大小` : `${label}已移动`);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [announce, isEditing, selectedCardId]);
+  useFreeLayoutKeyboard({
+    isEditing,
+    selectedCardId,
+    layoutRef,
+    widthRef,
+    constraintsRef,
+    titleMapRef,
+    snapOptsRef,
+    altPressedRef,
+    activeSessionRef,
+    updateSessionFromPointer,
+    onExitEditMode: exitEditStable,
+    onCommitLayout: commitLayoutStable,
+    announce,
+  });
 
   useEffect(() => {
     return () => {
@@ -411,9 +438,9 @@ export function useCardGridInteraction({
     setSelectedCardId,
     activeCardId,
     activeMode,
-    dragOffset,
-    displayLayout: previewLayout ?? layout,
-    ghostRect,
+    liveRect,
+    guides,
+    landingOutline,
     liveAnnouncement,
     handleCardPointerDown,
     handleResizePointerDown,

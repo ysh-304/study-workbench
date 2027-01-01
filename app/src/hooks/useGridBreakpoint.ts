@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useState, type RefObject } from 'react';
-import { getColsForBreakpoint } from '../core/cardGridEngine';
 import type { GridBreakpointKey } from '../types/models';
 
 const WIDE_MEDIA_QUERY = '(min-width: 768px)';
@@ -13,13 +12,12 @@ function readBreakpoint(): GridBreakpointKey {
 
 export interface GridBreakpointState {
   breakpoint: GridBreakpointKey;
-  cols: number;
   containerWidth: number;
 }
 
 /**
- * 监听 viewport 断点（>= 768px 走 12 列 wide，确保 Pad 竖屏 800×1280 保持 12 列）
- * 并用 ResizeObserver 实时测量容器实际像素宽度以精准对齐拖放与辅助线。
+ * 按 viewport >= 768px 区分 wide / compact 双套独立布局，
+ * 并通过 ResizeObserver 实时测量容器实际像素宽度以支持比例投影。
  */
 export function useGridBreakpoint(
   containerRef: RefObject<HTMLElement | null>,
@@ -65,9 +63,5 @@ export function useGridBreakpoint(
     return () => observer.disconnect();
   }, [containerRef]);
 
-  return {
-    breakpoint,
-    cols: getColsForBreakpoint(breakpoint),
-    containerWidth,
-  };
+  return { breakpoint, containerWidth };
 }

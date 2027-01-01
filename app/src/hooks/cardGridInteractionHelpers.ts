@@ -1,23 +1,25 @@
 import {
-  clampCardRect,
-  deltaPixelsToGrid,
-  resolveGridCollisions,
-  type CardSizeConstraint,
-  type GridMetrics,
-} from '../core/cardGridEngine';
-import type { CardGridRect } from '../types/models';
+  SNAP_DIST_MOUSE_PX,
+  SNAP_DIST_TOUCH_PX,
+  computeCanvasHeightPx,
+  snapMoveRect,
+  snapResizeRect,
+  type CardPixelConstraint,
+  type GuideLine,
+  type ResizeEdge,
+} from '../core/freeLayoutEngine';
+import type { CardGridRect, LayoutSnapOptions } from '../types/models';
 
-export type ResizeHandle = 'se' | 'e' | 's';
-
-export const LONG_PRESS_MS = 450;
+export const LONG_PRESS_MS = 400;
 export const LONG_PRESS_MOVE_LIMIT_PX = 8;
-export const DRAG_START_THRESHOLD_PX = 4;
+export const DRAG_START_THRESHOLD_PX = 3;
 
 export const INTERACTIVE_SELECTOR =
   'button, a, input, textarea, select, option, label, [role="button"], [role="slider"], [role="tab"], [role="checkbox"], [role="switch"], [contenteditable="true"], [data-no-card-longpress]';
 
 export interface LongPressSession {
   pointerId: number;
+  pointerType: string;
   cardId: string;
   startX: number;
   startY: number;
@@ -28,8 +30,9 @@ export interface LongPressSession {
 
 export interface ActivePointerSession {
   mode: 'drag' | 'resize';
-  handle?: ResizeHandle;
+  edge?: ResizeEdge;
   pointerId: number;
+  pointerType: string;
   cardId: string;
   startClientX: number;
   startClientY: number;
@@ -39,9 +42,8 @@ export interface ActivePointerSession {
   originLayout: CardGridRect[];
   originRect: CardGridRect;
   started: boolean;
-  lastSnappedKey: string;
-  previewLayout: CardGridRect[] | null;
-  ghostRect: CardGridRect | null;
+  liveRect: CardGridRect;
+  landingOutline: CardGridRect | null;
 }
 
 export function getScrollContainer(): HTMLElement | null {
@@ -49,79 +51,58 @@ export function getScrollContainer(): HTMLElement | null {
   return document.querySelector<HTMLElement>('.app-scroll-region');
 }
 
-export function layoutsEqual(a: CardGridRect[], b: CardGridRect[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    const x = a[i];
-    const y = b[i];
-    if (
-      x.id !== y.id ||
-      x.x !== y.x ||
-      x.y !== y.y ||
-      x.w !== y.w ||
-      x.h !== y.h ||
-      x.visible !== y.visible
-    ) {
-      return false;
-    }
-  }
-  return true;
+export function getSnapDistance(pointerType: string): number {
+  return pointerType === 'touch' ? SNAP_DIST_TOUCH_PX : SNAP_DIST_MOUSE_PX;
 }
 
-export function rectKey(r: CardGridRect): string {
-  return `${r.x}:${r.y}:${r.w}:${r.h}`;
+export function rectsEqual(a: CardGridRect, b: CardGridRect): boolean {
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && a.visible === b.visible;
 }
 
-export function computeSnappedInteraction(
+export function evaluatePointerStep(
   session: ActivePointerSession,
-  totalDx: number,
-  totalDy: number,
-  metrics: GridMetrics,
-  cols: number,
-  constraints: ReadonlyMap<string, CardSizeConstraint>,
-): { changed: boolean; key: string; resolved?: CardGridRect[]; ghost?: CardGridRect } {
-  const { dCols, dRows } = deltaPixelsToGrid(totalDx, totalDy, metrics);
+  dx: number,
+  dy: number,
+  canvasW: number,
+  snapOpts: LayoutSnapOptions,
+  constraints: ReadonlyMap<string, CardPixelConstraint>,
+  altPressed: boolean,
+): { rect: CardGridRect; guides: GuideLine[]; landingOutline: CardGridRect | null } {
+  const others = session.originLayout.filter((r) => r.id !== session.cardId);
+  const evalOpts = {
+    ...snapOpts,
+    snapDist: getSnapDistance(session.pointerType),
+    altPressed,
+  };
 
   if (session.mode === 'drag') {
-    const target = clampCardRect(
-      {
-        ...session.originRect,
-        x: session.originRect.x + dCols,
-        y: session.originRect.y + dRows,
-      },
-      cols,
-      constraints.get(session.cardId),
-    );
-    const key = rectKey(target);
-    if (key === session.lastSnappedKey) return { changed: false, key };
-    const resolved = resolveGridCollisions(
-      session.originLayout,
-      session.cardId,
-      { x: target.x, y: target.y },
-      cols,
-      constraints,
-    );
-    const ghost = resolved.find((item) => item.id === session.cardId) ?? target;
-    return { changed: true, key, resolved, ghost };
+    const raw: CardGridRect = {
+      ...session.originRect,
+      x: session.originRect.x + dx,
+      y: session.originRect.y + dy,
+    };
+    const canvasH = computeCanvasHeightPx(session.originLayout, 240);
+    const res = snapMoveRect(raw, others, canvasW, canvasH, evalOpts);
+    return {
+      rect: res.rect,
+      guides: snapOpts.guideLines ? res.guides : [],
+      landingOutline: res.landingOutline,
+    };
   }
 
-  const handle = session.handle ?? 'se';
-  const nextW = handle === 's' ? session.originRect.w : session.originRect.w + dCols;
-  const nextH = handle === 'e' ? session.originRect.h : session.originRect.h + dRows;
-  const target = clampCardRect(
-    { ...session.originRect, w: nextW, h: nextH },
-    cols,
+  const res = snapResizeRect(
+    session.originRect,
+    session.edge ?? 'se',
+    dx,
+    dy,
+    others,
+    canvasW,
     constraints.get(session.cardId),
+    evalOpts,
   );
-  const key = rectKey(target);
-  if (key === session.lastSnappedKey) return { changed: false, key };
-  const resolved = resolveGridCollisions(
-    session.originLayout,
-    session.cardId,
-    { w: target.w, h: target.h },
-    cols,
-    constraints,
-  );
-  const ghost = resolved.find((item) => item.id === session.cardId) ?? target;
-  return { changed: true, key, resolved, ghost };
+  return {
+    rect: res.rect,
+    guides: snapOpts.guideLines ? res.guides : [],
+    landingOutline: null,
+  };
 }
